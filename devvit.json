@@ -1,0 +1,80 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "stank-on-it",
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": {
+        "height":"tall",
+        "entry": "splash.html"
+      },
+      "game":{
+        "entry":"game.html"
+      }
+    }
+  },
+  "server": {
+    "dir": "dist/server",
+    "entry": "index.cjs"
+  },
+  "permissions":{
+    "journeys": true,
+    "redis": true,
+    "http":{
+      "enable":true,
+      "domains":["cdn.phaserfiles.com"]
+    },
+    "reddit": {
+      "enable": true, 
+      "scope": "user",
+      "asUser": ["SUBMIT_COMMENT"]
+    }
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "Open today's Daily Word post",
+        "description": "Create or open today's configured puzzle",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/post-create"
+      },
+      {
+        "label": "Debug: reset my progress",
+        "description": "Clear your attempts for today's puzzle on this post",
+        "location": "post",
+        "postFilter": "currentApp",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/reset-progress"
+      },
+      {
+        "label": "Create a Daily Word post with a custom word",
+        "description": "Create an extra test puzzle using a five-letter answer",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/create-post-form"
+      }
+    ]
+  },
+  "forms": {
+    "exampleForm": "/internal/form/example-submit"
+  },
+  "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install"
+  },
+  "scheduler":{
+    "tasks":{
+      "daily-stank-post":{
+        "endpoint":"/internal/triggers/daily-post",
+        "cron":"0 9 * * *"
+      }
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build --watch"
+  },
+  "dev": {
+    "subreddit": "stank_on_it_dev"
+  }
+}
