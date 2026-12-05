@@ -120,7 +120,7 @@ api.post('/share', async (c) => {
     const result = me.won
       ? `I survived all ${MAX_ROUND} rounds and popped ${me.kills} geese!`
       : `I held the pond until round ${me.round} and popped ${me.kills} geese.`;
-    const text = `🦆 **Duck Defense Daily #${ch.day}: ${ch.twist.name}**\n\n` +
+    const text = `🦆 **Duck Defense Daily #${ch.day}: ${ch.twist.name} on ${ch.map.name}**\n\n` +
       `${result} That's #${me.rank} on today's leaderboard. Can you beat it?`;
 
     const thread = await ensureScoreThread(postId);

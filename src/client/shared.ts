@@ -120,7 +120,7 @@ export const HOWTO =
   '2. Press Start to send the geese. Each pop earns 🪙.\n' +
   '3. Geese that reach the end cost you lives.\n' +
   '4. Tap a placed duck to upgrade it (up to Lv 3) or sell it.\n' +
-  '5. Survive all 40 rounds!\n\n' +
+  '5. Survive 40 rounds. Round 10 unlocks a new level.\n\n' +
   'Runner geese are fast but fragile. Armored geese take half a point less from every hit, so Bread and Laser handle them best.\n\n' +
   'Drag to orbit, pinch or scroll to zoom.';
 

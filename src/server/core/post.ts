@@ -38,9 +38,9 @@ export const createDailyPost = async (date = todayKey()) => {
 
   const ch = dailyChallenge(date);
   const post = await reddit.submitCustomPost({
-    title: `Duck Defense Daily #${ch.day} (${shortDate(date)}): ${ch.twist.name}`,
+    title: `Duck Defense Daily #${ch.day} (${shortDate(date)}): ${ch.twist.name} on ${ch.map.name}`,
     postData: { date },
-    textFallback: { text: `Today's twist: ${ch.twist.name}. ${ch.twist.desc}` },
+    textFallback: { text: `Today's map: ${ch.map.name}. Today's twist: ${ch.twist.name}. ${ch.twist.desc}` },
   });
   await redis.set(key, post.id);
   try {

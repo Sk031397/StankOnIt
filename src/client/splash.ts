@@ -4,13 +4,15 @@ import {
 } from './shared';
 import { World } from './world';
 import { Ambient } from './ambient';
-import { currentChallenge } from './daily';
+import { dailyForPost } from './daily';
 import { showLeaderboard } from './leaderboard';
+import { showLevels } from './levels';
 import { journey } from './telemetry';
-import { shortDate } from '../shared/daily';
+import type { MapDef } from '../shared/maps';
 
-// 3D island lives in its own canvas under Phaser's transparent canvas
-const world = new World(document.getElementById('game')!);
+// The splash shows this post's daily map; 3D island lives in its own canvas under Phaser's transparent canvas
+const DAILY = dailyForPost();
+const world = new World(document.getElementById('game')!, DAILY.map);
 world.cinematic({ spin: 0.07, r: 19, ph: 1.12, ly: 0.5, snap: true });
 const ambient = new Ambient(world);
 relayoutOnRotate(() => true);
@@ -40,9 +42,9 @@ class SplashScene extends Phaser.Scene {
     this.tweens.add({ targets: hero, y: L.sign - 35, angle: 8, yoyo: true, repeat: -1, duration: 700, ease: 'Sine.inOut' });
 
     // today's challenge
-    const ch = currentChallenge();
+    const ch = DAILY;
     const banner = this.add.rectangle(W / 2, L.banner, Math.min(580, W - 30), L.bannerH, 0x2c1a0b, 0.82).setStrokeStyle(4, 0xf2b632);
-    const bt = this.add.text(W / 2, L.banner - L.bannerH / 2 + 22, `DAILY #${ch.day} · ${shortDate(ch.date)} · ${ch.twist.name.toUpperCase()}`, {
+    const bt = this.add.text(W / 2, L.banner - L.bannerH / 2 + 22, `DAILY #${ch.day} · ${ch.map.name.toUpperCase()} · ${ch.twist.name.toUpperCase()}`, {
       fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffd34d',
     }).setOrigin(0.5);
     const bd = this.add.text(W / 2, L.banner + (PORTRAIT ? 20 : 14), `${ch.twist.desc} Boss goose every ${ch.rules.bossEvery} rounds.`, {
@@ -52,15 +54,20 @@ class SplashScene extends Phaser.Scene {
     // buttons
     const play = woodButton(this, W / 2, L.play, 240, 66, 'PLAY', () => { SFX.click(); this.play(); });
     this.tweens.add({ targets: play, scale: 1.05, yoyo: true, repeat: -1, duration: 800, ease: 'Sine.inOut' });
-    const how = woodButton(this, W / 2 - 125, L.row, 230, 52, 'How to Play', () => {
+    const gapX = PORTRAIT ? 176 : 245, bw = PORTRAIT ? 166 : 230;
+    const how = woodButton(this, W / 2 - gapX, L.row, bw, 52, 'How to Play', () => {
       SFX.click(); journey.action('howto_opened'); modal(this, 'How to Play', HOWTO, false);
     });
-    const board = woodButton(this, W / 2 + 125, L.row, 230, 52, 'Leaderboard', () => {
+    const levels = woodButton(this, W / 2, L.row, bw, 52, 'Levels', () => {
+      SFX.click(); journey.action('levels_opened');
+      showLevels(this, DAILY.map, m => { journey.action('level_selected', m.id); this.play(m); });
+    });
+    const board = woodButton(this, W / 2 + gapX, L.row, bw, 52, 'Leaderboard', () => {
       SFX.click(); journey.action('leaderboard_opened', 'splash'); showLeaderboard(this);
     });
     const snd = soundButton(this, W - 40, 40);
 
-    this.ui = this.add.container(0, 0, [sign, l1, l2, hero, banner, bt, bd, play, how, board, snd]);
+    this.ui = this.add.container(0, 0, [sign, l1, l2, hero, banner, bt, bd, play, how, levels, board, snd]);
     this.hint = this.add.text(W / 2, H - 18, TOUCH ? '' : 'Move your mouse to look around', {
       fontFamily: FONT, fontSize: '15px', color: '#fff', stroke: '#1d3d14', strokeThickness: 4,
     }).setOrigin(0.5);
@@ -72,14 +79,15 @@ class SplashScene extends Phaser.Scene {
     this.tweens.add({ targets: this.ui, alpha: 1, duration: 900, delay: 300 });
   }
 
-  private play() {
+  private play(level?: MapDef) {
     if (this.going) return;
     this.going = true;
     journey.start();                                                 // explicit Play press, not page load
     SFX.tone(300, 0.5, 'triangle', 0.07, 600);
     world.cinematic({ spin: 0.5, r: 9, ph: 0.8, ly: 0.2 });          // swoop toward the island
     this.tweens.add({ targets: [this.ui, this.hint], alpha: 0, duration: 500 });
-    this.time.delayedCall(1700, () => { window.location.href = 'game.html'; });
+    const url = level ? `game.html?level=${encodeURIComponent(level.id)}` : 'game.html';
+    this.time.delayedCall(1700, () => { window.location.href = url; });
   }
 
   override update(time: number, dt: number) {

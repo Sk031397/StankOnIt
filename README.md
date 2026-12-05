@@ -10,6 +10,7 @@ A 3D tower-defense game for Reddit, built on [Devvit Web](https://developers.red
 - Tap a placed duck to **upgrade** it (up to Lv 3: +1 damage, +15% range, 15% faster each level) or **sell** it for 60% of what you spent.
 - Three kinds of geese: regular geese, **Runners** from round 4 (fast, fragile) and **Armored** geese from round 8 (tough, every hit does half a point less), plus a boss.
 - Drag to orbit the camera, pinch or scroll to zoom, or switch to a top-down view. Works in portrait on phones and landscape on desktop.
+- A north-up **minimap** in the corner shows the whole island: path, ducks, geese (boss ringed in red), the selected duck's range and which side the camera is looking from. Tap it to collapse it to a small button.
 
 ## Daily challenge
 
@@ -20,6 +21,15 @@ Every day at 09:00 UTC the app posts **Duck Defense Daily #N** to the subreddit.
 - A small daily shift in goose health and speed.
 
 Older posts keep their own day's rules.
+
+## Levels
+
+Four maps, each with its own path, scenery and look: **Pond Park**, **Frosty Fen** (snow and a frozen lake), **Desert Oasis** (cacti and palms) and **Moonlit Meadow** (lamps, fireflies, stars). Paths get shorter, and so harder, in that order.
+
+- Each daily post uses one map in a fixed rotation, so consecutive days always differ and everyone on a post plays the same map.
+- **Levels** on the splash screen lets players practice any unlocked map with standard rules. Practice runs never reach a leaderboard.
+- Pond Park is always open; reaching round 10 on a map unlocks the next. Daily runs count too. Progress is stored on the device.
+- Maps live in `src/shared/maps.ts`. After editing one, run `node --experimental-strip-types tools/check-maps.mjs` to check the path stays on the island, clear of the pond, trees and itself, and leaves enough room to build.
 
 ## Community
 

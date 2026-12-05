@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { World, w2, PROJECTILE_COLORS } from './world';
+import { World, PROJECTILE_COLORS } from './world';
 
 /** Decorative life for the splash screen: geese march along the path and a few ducks shoot at them. */
 export class Ambient {
@@ -8,13 +8,13 @@ export class Ambient {
   private shots: { m: THREE.Object3D; g: THREE.Object3D; t: number }[] = [];
 
   constructor(private world: World) {
-    // [duck type, map x, map y]
-    ([['quack', 60, 230], ['bread', 390, 210], ['frost', 700, 190], ['laser', 180, 480]] as [string, number, number][])
-      .forEach(([k, x, y]) => {
-        const m = world.makeDuck(k), p = w2(x, y);
-        m.position.copy(p); world.dyn.add(m);
-        this.ducks.push({ m, k, p, cool: Math.random() * 600 });
-      });
+    // four ducks, one of each kind, on open grass beside this map's path
+    const spots = world.ambientSpots(4);
+    (['quack', 'bread', 'frost', 'laser'] as const).slice(0, spots.length).forEach((k, i) => {
+      const m = world.makeDuck(k), p = spots[i]!;
+      m.position.copy(p); world.dyn.add(m);
+      this.ducks.push({ m, k, p, cool: Math.random() * 600 });
+    });
     for (let i = 0; i < 9; i++) {
       // a mixed parade on the splash previews the goose types players will meet
       const kind = (['normal', 'runner', 'normal', 'armored'] as const)[i % 4]!;

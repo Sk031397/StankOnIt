@@ -2,7 +2,9 @@
  * Daily challenge generation, shared by the server (post titles) and the client (game rules).
  * The same date key always produces the same challenge, so every player on a daily post
  * plays identical rules without the server storing anything beyond the date.
+ * Practice runs (the Levels menu) use standard rules on a chosen map and never reach a leaderboard.
  */
+import { MAPS, type MapDef } from './maps';
 
 export type DuckId = 'quack' | 'bread' | 'frost' | 'laser';
 
@@ -22,10 +24,13 @@ export type Rules = {
 export type Twist = { id: string; name: string; desc: string; apply: (r: Rules) => void };
 
 export type Challenge = {
-  date: string;         // YYYY-MM-DD (UTC)
-  day: number;          // Daily #N, counted from LAUNCH_DATE
+  mode: 'daily' | 'practice';
+  date: string;         // YYYY-MM-DD (UTC) for daily; "practice" for practice runs
+  seed: string;         // wave seed: the date for daily, "practice:<map>" for practice
+  day: number;          // Daily #N, counted from LAUNCH_DATE (0 for practice)
   twist: Twist;
   rules: Rules;
+  map: MapDef;
 };
 
 export const LAUNCH_DATE = '2026-12-01';
@@ -77,19 +82,35 @@ export function dayNumber(date: string): number {
   return Math.round((Date.parse(date + 'T00:00:00Z') - Date.parse(LAUNCH_DATE + 'T00:00:00Z')) / 86400000) + 1;
 }
 
+/** The map for Daily #N: a fixed rotation, so consecutive days always differ. */
+export function dailyMap(day: number): MapDef {
+  const n = MAPS.length;
+  return MAPS[(((day - 1) % n) + n) % n]!;
+}
+
+const baseRules = (): Rules => ({
+  startCoins: 650, lives: 100, hpMul: 1, speedMul: 1, countMul: 1, popCoins: 10, bonusMul: 1,
+  costMul: { quack: 1, bread: 1, frost: 1, laser: 1 }, banned: [], bossEvery: 6,
+});
+
+export const PRACTICE_TWIST: Twist = { id: 'practice', name: 'Practice', desc: 'Standard rules, no leaderboard.', apply: () => {} };
+
+/** A Levels-menu run: standard rules on the chosen map. Waves are seeded per map. */
+export function practiceChallenge(map: MapDef): Challenge {
+  return { mode: 'practice', date: 'practice', seed: 'practice:' + map.id, day: 0, twist: PRACTICE_TWIST, rules: baseRules(), map };
+}
+
 export function dailyChallenge(date: string): Challenge {
   const r = rng('duck-defense:' + date);
   const twist = TWISTS[Math.floor(r() * TWISTS.length)]!;
   const rules: Rules = {
-    startCoins: 650, lives: 100,
+    ...baseRules(),
     hpMul: 0.9 + r() * 0.2, speedMul: 0.9 + r() * 0.2,   // small daily wave-mix shift
-    countMul: 1, popCoins: 10, bonusMul: 1,
-    costMul: { quack: 1, bread: 1, frost: 1, laser: 1 },
-    banned: [],
-    bossEvery: 5 + Math.floor(r() * 4),                   // 5..8
   };
+  rules.bossEvery = 5 + Math.floor(r() * 4);             // 5..8
   twist.apply(rules);
-  return { date, day: dayNumber(date), twist, rules };
+  const day = dayNumber(date);
+  return { mode: 'daily', date, seed: date, day, twist, rules, map: dailyMap(day) };
 }
 
 /** Geese spawned in a given round (the boss, if any, is the last of them). */
@@ -112,8 +133,8 @@ export const RUNNERS_FROM = 4, ARMORED_FROM = 8;
  * on a daily post faces the same waves. The count always equals geeseInRound(), which keeps
  * the server's maxKills() bound exact.
  */
-export function waveKinds(date: string, round: number, rules: Rules): GooseKind[] {
-  const r = rng(`duck-defense:wave:${date}:${round}`);
+export function waveKinds(seed: string, round: number, rules: Rules): GooseKind[] {
+  const r = rng(`duck-defense:wave:${seed}:${round}`);
   const runner = round >= RUNNERS_FROM ? Math.min(0.35, 0.1 + 0.01 * round) : 0;
   const armored = round >= ARMORED_FROM ? Math.min(0.3, 0.05 + 0.008 * round) : 0;
   return Array.from({ length: geeseInRound(round, rules) }, () => {

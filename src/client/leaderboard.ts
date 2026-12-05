@@ -3,7 +3,7 @@ import { W, H, PORTRAIT, FONT, MODAL, px, modal, boardLines, Store, type Score }
 import type {
   LeaderboardResponse, ScoreEntry, ShareResponse, Standing, SubmitScoreRequest, SubmitScoreResponse,
 } from '../shared/api';
-import { currentChallenge } from './daily';
+import { dailyForPost } from './daily';
 
 /** Result of an API call: the parsed body, or the HTTP status (0 = network failure). */
 type Result<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
@@ -46,7 +46,7 @@ const mine = (label: string, s: Standing | null) => (s ? `${label} #${s.rank} ($
 export function showLeaderboard(s: Phaser.Scene, onClose?: () => void) {
   const c = modal(s, 'Leaderboard', 'Loading…', true, onClose);
   const body = c.list[3] as Phaser.GameObjects.Text;
-  const ch = currentChallenge();
+  const ch = dailyForPost();                                 // the board is always this post's daily
 
   void fetchBoard().then(res => {
     if (!c.active) return;                                   // closed while loading
@@ -64,10 +64,10 @@ export function showLeaderboard(s: Phaser.Scene, onClose?: () => void) {
       c.add([head, list]);
     };
     if (PORTRAIT) {
-      col(W / 2, top + 78, `Daily #${ch.day}`, d.daily);
+      col(W / 2, top + 78, `Daily #${ch.day} · ${ch.map.name}`, d.daily);
       col(W / 2, top + 312, 'All-time', d.allTime);
     } else {
-      col(W / 2 - 146, top + 75, `Daily #${ch.day}`, d.daily);
+      col(W / 2 - 146, top + 75, `Daily #${ch.day} · ${ch.map.name}`, d.daily);
       col(W / 2 + 146, top + 75, 'All-time', d.allTime);
     }
     const sep = PORTRAIT ? '\n' : '   ';

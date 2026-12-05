@@ -7,10 +7,14 @@ import { World, w2, PROJECTILE_COLORS } from './world';
 import { currentChallenge } from './daily';
 import { showLeaderboard, submitScore, shareScore, saveLocal, fmtRun } from './leaderboard';
 import { journey } from './telemetry';
-import { shortDate, geeseInRound, waveKinds, GOOSE, type GooseKind } from '../shared/daily';
+import { bestRound, recordRun } from './progress';
+import { Minimap } from './minimap';
+import { geeseInRound, waveKinds, GOOSE, type GooseKind } from '../shared/daily';
 
 // Today's challenge (or this post's day): one rule twist plus a seeded wave mix
 const CH = currentChallenge(), R = CH.rules;
+const PRACTICE = CH.mode === 'practice';
+const MODE_LABEL = PRACTICE ? `Practice · ${CH.map.name}` : `Daily #${CH.day} · ${CH.map.name} · ${CH.twist.name}`;
 const cost = (k: DuckKey) => Math.round(DUCKS[k].c * R.costMul[k]);
 const banned = (k: DuckKey) => R.banned.includes(k);
 
@@ -37,7 +41,7 @@ const sellValue = (tw: Tower) => Math.round(tw.spent * 0.6);
 const sizeOf = (lv: number) => 1 + 0.12 * (lv - 1);
 
 // 3D world lives in its own canvas under Phaser's transparent canvas
-const world = new World(document.getElementById('game')!);
+const world = new World(document.getElementById('game')!, CH.map);
 world.setRegion(MAP);                                // keep the island inside the map area, clear of the HUD
 
 // Rotating the phone reloads into the matching layout, but only before the run has started
@@ -64,6 +68,12 @@ const BAR = (() => {
   return { w, h, btn, x: { close, sell, up }, rect };
 })();
 
+/** Minimap in the map's top-right corner (island aspect 840:580). Portrait drops it below the labels. */
+const MINI: Rect = (() => {
+  const w = PORTRAIT ? 156 : 186, h = Math.round(w * 580 / 840);
+  return { x: MAP.x + MAP.w - w - 10, y: MAP.y + (PORTRAIT ? 92 : 10), w, h };
+})();
+
 const NEW_KIND_MSG: Partial<Record<GooseKind, string>> = {
   runner: 'Runner geese! Fast but fragile.',
   armored: 'Armored geese! Every hit does half a point less. Bread and Laser punch through.',
@@ -88,6 +98,7 @@ class GameScene extends Phaser.Scene {
   private barLabel!: Phaser.GameObjects.Text;
   private barUp!: Phaser.GameObjects.Container;
   private barSell!: Phaser.GameObjects.Container;
+  private mini!: Minimap;
 
   constructor() { super('game'); }
 
@@ -101,7 +112,7 @@ class GameScene extends Phaser.Scene {
     this.roundTxt = this.add.text(14, 8, '', {
       fontFamily: FONT, fontSize: '34px', fontStyle: 'bold', color: '#fff', stroke: '#1d3d14', strokeThickness: 6,
     });
-    this.add.text(16, 50, `Daily #${CH.day} · ${shortDate(CH.date)} · ${CH.twist.name}`, {
+    this.add.text(16, 50, MODE_LABEL, {
       fontFamily: FONT, fontSize: px(17), fontStyle: 'bold', color: '#ffd34d', stroke: '#1d3d14', strokeThickness: 4,
     });
     this.add.rectangle(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 0x5a3a1e).setOrigin(0);
@@ -143,6 +154,7 @@ class GameScene extends Phaser.Scene {
     }).setOrigin(0.5, 1);
 
     this.buildTowerBar();
+    this.mini = new Minimap(this, MINI, CH.map, world.pathMap());
 
     this.input.addPointer(1);                                    // allow a second finger for pinch
     const fingers = () => [this.input.pointer1, this.input.pointer2] as const;
@@ -197,7 +209,9 @@ class GameScene extends Phaser.Scene {
     this.bar.add([bg, this.barLabel, this.barUp, this.barSell, close]);
   }
 
-  private overBar(p: Phaser.Input.Pointer) { return this.bar.visible && inRect(BAR.rect, p.x, p.y); }
+  private overBar(p: Phaser.Input.Pointer) {
+    return (this.bar.visible && inRect(BAR.rect, p.x, p.y)) || this.mini.contains(p.x, p.y);
+  }
 
   private updateBar() {
     const tw = this.selTower;
@@ -307,7 +321,7 @@ class GameScene extends Phaser.Scene {
     SFX.click();
     canRelayout = false;
     this.round++; this.running = true; this.toSpawn = geeseInRound(this.round, R); this.spawnT = 0;
-    this.wave = waveKinds(CH.date, this.round, R);
+    this.wave = waveKinds(CH.seed, this.round, R);
     this.bossRound = this.round % R.bossEvery === 0;
     const fresh = (['runner', 'armored'] as const).find(k => this.wave.includes(k) && !this.seen.has(k));
     this.wave.forEach(k => this.seen.add(k));
@@ -405,6 +419,13 @@ class GameScene extends Phaser.Scene {
         this.msg.setText(`Round clear! ${TOUCH ? 'Tap' : 'Click'} a duck to upgrade it, or place more, then press Start.`);
       }
     }
+    this.mini.update({
+      ducks: this.towers.map(t => ({ x: t.x, y: t.y, key: t.key, lv: t.lv, selected: t === this.selTower })),
+      geese: this.enemies.map(e => ({ x: e.m.position.x * 40 + 400, y: e.m.position.z * 40 + 270, kind: e.kind, boss: !!e.boss })),
+      ring: this.selTower ? { x: this.selTower.x, y: this.selTower.y, r: stats(this.selTower).r } : null,
+      camAngle: world.cameraAngle(),
+      topView: world.topView,
+    });
     world.render(dt, time);
   }
 }
@@ -435,7 +456,7 @@ class OverScene extends Phaser.Scene {
     this.add.text(W / 2, L.stats, `Reached round ${d.round}  •  ${d.kills} geese popped`, {
       fontFamily: FONT, fontSize: '26px', color: '#fff3d6',
     }).setOrigin(0.5);
-    this.add.text(W / 2, L.daily, `Daily #${CH.day} · ${CH.twist.name}`, {
+    this.add.text(W / 2, L.daily, MODE_LABEL, {
       fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#ffd34d',
     }).setOrigin(0.5);
     this.status = this.add.text(W / 2, L.status, 'Saving your score…', {
@@ -454,8 +475,17 @@ class OverScene extends Phaser.Scene {
     woodButton(this, L.again.x, L.again.y, L.bw, L.bh, 'Play Again', () => { SFX.click(); journey.start(); this.scene.start('game'); });
     soundButton(this, W - 40, 40);
 
+    this.unlocked = recordRun(CH.map, d.round);
+    if (PRACTICE) {
+      this.status.setText('Practice run: not on the leaderboard');
+      this.detail.setText(this.unlockNote() ?? `Best on ${CH.map.name}: round ${bestRound(CH.map.id)}`);
+      return;
+    }
     void this.submit(d);
   }
+
+  private unlocked: ReturnType<typeof recordRun> = null;
+  private unlockNote() { return this.unlocked ? `🔓 New level unlocked: ${this.unlocked.name}!` : null; }
 
   private async submit(d: Run) {
     const res = await submitScore(d);
@@ -463,7 +493,7 @@ class OverScene extends Phaser.Scene {
     if (!res.ok) {
       saveLocal(d);
       this.status.setText(res.status === 401 ? 'Log in to Reddit to join the leaderboard' : 'Leaderboard unavailable');
-      this.detail.setText('Your run was saved on this device.');
+      this.detail.setText(['Your run was saved on this device.', this.unlockNote()].filter(Boolean).join('\n'));
       return;
     }
     const r = res.data;
@@ -471,6 +501,8 @@ class OverScene extends Phaser.Scene {
     this.detail.setText(r.newAllTimeBest ? 'New all-time best! 🏆'
       : r.newDailyBest ? 'New best for today!'
       : `Your best today: ${fmtRun(r.daily)} with ${r.daily.kills} geese`);
+    const note = this.unlockNote();
+    if (note) this.detail.setText(this.detail.text + '\n' + note);
     if (!r.shared) { this.shareState = 'ready'; this.shareBtn.setVisible(true); this.shareNote.setVisible(true); }
   }
 
