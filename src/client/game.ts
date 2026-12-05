@@ -9,13 +9,20 @@ import { showLeaderboard, submitScore, shareScore, saveLocal, fmtRun } from './l
 import { journey } from './telemetry';
 import { bestRound, recordRun } from './progress';
 import { Minimap } from './minimap';
-import { geeseInRound, waveKinds, GOOSE, type GooseKind } from '../shared/daily';
+import { Hint, tutorialDone, finishTutorial, type Point } from './tutorial';
+import { fetchStatus, cachedCosmetic, rememberCosmetic } from './status';
+import { fmtNum } from '../shared/community';
+import { geeseInRound, waveKinds } from '../shared/daily';
+import {
+  ROUNDS, TUNE, MAX_LV, GOOSE, duckCost, towerStats, upgradeCost, sellValue, gooseHp, gooseSpeed, hitDamage,
+  popReward, roundBonus, leakCost, isBossRound, type GooseKind,
+} from '../shared/balance';
 
 // Today's challenge (or this post's day): one rule twist plus a seeded wave mix
 const CH = currentChallenge(), R = CH.rules;
 const PRACTICE = CH.mode === 'practice';
 const MODE_LABEL = PRACTICE ? `Practice · ${CH.map.name}` : `Daily #${CH.day} · ${CH.map.name} · ${CH.twist.name}`;
-const cost = (k: DuckKey) => Math.round(DUCKS[k].c * R.costMul[k]);
+const cost = (k: DuckKey) => duckCost(k, R);
 const banned = (k: DuckKey) => R.banned.includes(k);
 
 type DuckKey = keyof typeof DUCKS;
@@ -29,20 +36,17 @@ type Tower = {
 };
 type Shot = { m: THREE.Object3D; e: Enemy; dmg: number; t: number; done?: boolean };
 
-/* ----- duck upgrades: each level adds +1 damage, +15% range and fires 15% faster ----- */
-const MAX_LV = 3;
-const stats = (tw: Tower) => ({
-  dmg: tw.d.dmg + (tw.lv - 1),
-  r: tw.d.r * (1 + 0.15 * (tw.lv - 1)),
-  rate: tw.d.rate * Math.pow(0.85, tw.lv - 1),
-});
-const upCost = (tw: Tower) => (tw.lv >= MAX_LV ? null : Math.round(cost(tw.key) * (tw.lv === 1 ? 0.75 : 1.25)));
-const sellValue = (tw: Tower) => Math.round(tw.spent * 0.6);
+/* ----- duck upgrades (numbers in shared/balance.ts) ----- */
+const stats = (tw: Tower) => towerStats(tw.key, tw.lv);
+const upCost = (tw: Tower) => upgradeCost(tw.key, tw.lv, R);
+const refund = (tw: Tower) => sellValue(tw.spent);
 const sizeOf = (lv: number) => 1 + 0.12 * (lv - 1);
 
 // 3D world lives in its own canvas under Phaser's transparent canvas
 const world = new World(document.getElementById('game')!, CH.map);
 world.setRegion(MAP);                                // keep the island inside the map area, clear of the HUD
+world.setCosmetic(cachedCosmetic());
+void fetchStatus().then(st => { if (st?.streak) world.setCosmetic(st.streak.reward); });
 
 // Rotating the phone reloads into the matching layout, but only before the run has started
 let canRelayout = true;
@@ -74,6 +78,10 @@ const MINI: Rect = (() => {
   return { x: MAP.x + MAP.w - w - 10, y: MAP.y + (PORTRAIT ? 92 : 10), w, h };
 })();
 
+/** First-run hint bubble: under the round labels, left of the minimap in landscape. */
+const HINT = PORTRAIT ? { at: { x: W / 2, y: MINI.y + MINI.h + 62 }, w: W - 40 } : { at: { x: MAP.w / 2 - 70, y: 145 }, w: 440 };
+type TutStep = 'off' | 'pick' | 'place' | 'start' | 'watch' | 'upgrade' | 'wrap';
+
 const NEW_KIND_MSG: Partial<Record<GooseKind, string>> = {
   runner: 'Runner geese! Fast but fragile.',
   armored: 'Armored geese! Every hit does half a point less. Bread and Laser punch through.',
@@ -85,6 +93,7 @@ class GameScene extends Phaser.Scene {
   private running = false; private toSpawn = 0; private spawnT = 0; private bossRound = false;
   private enemies: Enemy[] = []; private towers: Tower[] = []; private shots: Shot[] = [];
   private wave: GooseKind[] = [];
+  private ducksPlaced = 0;
   private seen = new Set<GooseKind>();
   private sel: DuckKey | null = null;
   private selTower: Tower | null = null;
@@ -99,6 +108,9 @@ class GameScene extends Phaser.Scene {
   private barUp!: Phaser.GameObjects.Container;
   private barSell!: Phaser.GameObjects.Container;
   private mini!: Minimap;
+  private hint!: Hint;
+  private tut: TutStep = 'off';
+  private tipSpot: { x: number; y: number; v: THREE.Vector3 } | null = null;
 
   constructor() { super('game'); }
 
@@ -106,7 +118,7 @@ class GameScene extends Phaser.Scene {
     this.lives = R.lives; this.coins = R.startCoins; this.round = 0; this.kills = 0; this.running = false;
     canRelayout = true;
     this.enemies = []; this.towers = []; this.shots = []; this.sel = null; this.selTower = null;
-    this.down = null; this.pinch = null; this.wave = []; this.seen = new Set();
+    this.down = null; this.pinch = null; this.wave = []; this.seen = new Set(); this.ducksPlaced = 0;
     world.clearDynamic(); world.hideRing();
 
     this.roundTxt = this.add.text(14, 8, '', {
@@ -155,6 +167,10 @@ class GameScene extends Phaser.Scene {
 
     this.buildTowerBar();
     this.mini = new Minimap(this, MINI, CH.map, world.pathMap());
+    this.hint = new Hint(this, HINT.at, HINT.w, () => this.endTutorial());
+    this.tipSpot = null;
+    this.tut = 'off';
+    if (!tutorialDone()) this.tutorial('pick');
 
     this.input.addPointer(1);                                    // allow a second finger for pinch
     const fingers = () => [this.input.pointer1, this.input.pointer2] as const;
@@ -195,6 +211,51 @@ class GameScene extends Phaser.Scene {
     this.refresh();
   }
 
+  /* ----- first-run tutorial: each step advances only when the player does the real action ----- */
+  private tutorial(step: TutStep) {
+    this.tut = step;
+    this.msg.setVisible(!['pick', 'place', 'start'].includes(step));   // the hint says it; avoid saying it twice
+    const card = HUD.card(0), act = TOUCH ? 'Tap' : 'Click';
+    const above = (p: Point, h: number): Point => ({ x: p.x, y: p.y - h / 2 - 4 });
+    if (step === 'pick') this.hint.show(`Welcome to Duck Defense! ${act} the Quack card to pick your first duck.`, () => above(card, HUD.cardH));
+    if (step === 'place') {
+      this.tipSpot ??= this.goodSpot();
+      if (this.tipSpot) world.showRing(this.tipSpot.v, DUCKS.quack.r, true);
+      this.hint.show(`Now ${act.toLowerCase()} the grass to place it. The green ring is a good spot: near the path, not on it.`,
+        () => (this.tipSpot ? world.toScreen(this.tipSpot.v) : null));
+    }
+    if (step === 'start') this.hint.show('Press Start to send the first geese!', () => above(HUD.start, HUD.start.h));
+    if (step === 'watch') this.hint.show('Your duck pops geese in range, and every pop earns coins. Each goose that reaches the end costs a life.');
+    if (step === 'upgrade') {
+      const tw = this.towers[0];
+      this.hint.show(`Round clear! ${act} your duck to upgrade it.`, () => (tw && this.towers.includes(tw) ? world.toScreen(tw.m.position) : null));
+    }
+    if (step === 'wrap') {
+      this.hint.show('Upgrades add damage, range and speed. Build up between rounds, then press Start. Good luck!');
+      this.time.delayedCall(6000, () => { if (this.tut === 'wrap') this.endTutorial(); });
+    }
+  }
+
+  private endTutorial() {
+    if (this.tut === 'off') return;
+    this.tut = 'off'; this.hint.hide(); finishTutorial(); this.msg.setVisible(true);
+  }
+
+  /** The visible, buildable spot covering the most path at Quack range: where the tutorial points. */
+  private goodSpot() {
+    const path = world.pathMap(), r = DUCKS.quack.r;
+    let best: { x: number; y: number; v: THREE.Vector3; cov: number } | null = null;
+    for (let x = 30; x < 780; x += 20) for (let y = 30; y < 520; y += 20) {
+      if (world.nearPath(x, y, 48)) continue;
+      const v = w2(x, y), sp = world.toScreen(v);
+      if (!inRect(MAP, sp.x, sp.y) || sp.y > BAR.rect.y - 40 || this.mini.contains(sp.x, sp.y) || this.hint.contains(sp.x, sp.y)) continue;
+      let cov = 0;
+      for (const [px, py] of path) if ((px - x) ** 2 + (py - y) ** 2 <= r * r) cov++;
+      if (!best || cov > best.cov) best = { x, y, v, cov };
+    }
+    return best;
+  }
+
   /* ----- tower bar (upgrade / sell) ----- */
   private buildTowerBar() {
     const { w, h, btn, x } = BAR, r = BAR.rect;
@@ -210,7 +271,7 @@ class GameScene extends Phaser.Scene {
   }
 
   private overBar(p: Phaser.Input.Pointer) {
-    return (this.bar.visible && inRect(BAR.rect, p.x, p.y)) || this.mini.contains(p.x, p.y);
+    return (this.bar.visible && inRect(BAR.rect, p.x, p.y)) || this.mini.contains(p.x, p.y) || this.hint.contains(p.x, p.y);
   }
 
   private updateBar() {
@@ -220,7 +281,7 @@ class GameScene extends Phaser.Scene {
     this.barLabel.setText(`${tw.d.e} ${tw.d.n} Lv ${tw.lv}\nDmg ${s.dmg} · Rng ${Math.round(s.r)}`);
     (this.barUp.list[1] as Phaser.GameObjects.Text).setText(up === null ? 'Max Lv' : 'Up 🪙' + up);
     this.barUp.setAlpha(up !== null && this.coins >= up ? 1 : 0.55);
-    (this.barSell.list[1] as Phaser.GameObjects.Text).setText('Sell 🪙' + sellValue(tw));
+    (this.barSell.list[1] as Phaser.GameObjects.Text).setText('Sell 🪙' + refund(tw));
   }
 
   private selectTower(tw: Tower | null) {
@@ -236,13 +297,14 @@ class GameScene extends Phaser.Scene {
     this.msg.setY(BAR.rect.y - 6);                               // keep messages readable above the bar
     world.showRing(w2(tw.x, tw.y), stats(tw).r, true);
     this.updateBar();
+    if (this.tut === 'upgrade') this.tutorial('wrap');
   }
 
   private upgrade() {
     const tw = this.selTower;
     if (!tw) return;
     const c = upCost(tw);
-    if (c === null) return void this.msg.setText(`${tw.d.n} is already at max level.`);
+    if (c === null || tw.lv >= MAX_LV) return void this.msg.setText(`${tw.d.n} is already at max level.`);
     if (this.coins < c) { SFX.click(); return void this.msg.setText('Not enough coins to upgrade!'); }
     this.coins -= c; tw.lv++; tw.spent += c; canRelayout = false;
     world.setDuckLevel(tw.m, tw.lv);
@@ -256,7 +318,7 @@ class GameScene extends Phaser.Scene {
   private sell() {
     const tw = this.selTower;
     if (!tw) return;
-    const v = sellValue(tw);
+    const v = refund(tw);
     this.coins += v;
     world.remove(tw.m);
     this.towers = this.towers.filter(t => t !== tw);
@@ -274,6 +336,8 @@ class GameScene extends Phaser.Scene {
       this.cards[c]!.setStrokeStyle(4, c === this.sel ? 0xf2b632 : 0x2c1a0b));
     if (this.sel && this.selTower) this.selectTower(null);
     world.hideRing();
+    if (this.tut === 'pick' && this.sel) this.tutorial('place');
+    else if (this.tut === 'place' && !this.sel) this.tutorial('pick');
   }
 
   private valid(x: number, y: number) {
@@ -307,31 +371,34 @@ class GameScene extends Phaser.Scene {
     const d = DUCKS[this.sel], c = cost(this.sel);
     if (this.coins < c) return void this.msg.setText('Not enough coins!');
     if (!this.valid(g.x, g.y)) { world.showRing(g.v, d.r, false); return void this.msg.setText("Can't build there!"); }
-    this.coins -= c; SFX.place(); canRelayout = false;
+    this.coins -= c; SFX.place(); canRelayout = false; this.ducksPlaced++;
     journey.action('duck_placed', this.sel);
     const m = world.addDuck(this.sel, g.v.x, g.v.z);
     this.towers.push({ x: g.x, y: g.y, d, key: this.sel, m, cool: 0, kick: 0, lv: 1, spent: c });
     if (TOUCH) world.showRing(g.v, d.r, true);
     this.refresh();
+    if (this.tut === 'place') this.tutorial('start');
   }
 
   /* ----- rounds ----- */
   private startRound() {
-    if (this.running || this.round >= 40) return;
+    if (this.running || this.round >= ROUNDS) return;
     SFX.click();
     canRelayout = false;
     this.round++; this.running = true; this.toSpawn = geeseInRound(this.round, R); this.spawnT = 0;
     this.wave = waveKinds(CH.seed, this.round, R);
-    this.bossRound = this.round % R.bossEvery === 0;
+    this.bossRound = isBossRound(this.round, R);
     const fresh = (['runner', 'armored'] as const).find(k => this.wave.includes(k) && !this.seen.has(k));
     this.wave.forEach(k => this.seen.add(k));
     const head = 'Round ' + this.round + (this.bossRound ? ' - a BOSS GOOSE is coming!' : ' - defend the pond!');
     this.msg.setText(fresh ? `${head} ${NEW_KIND_MSG[fresh]}` : head);
     this.refresh();
+    if (this.tut === 'start') this.tutorial('watch');
+    else if (this.tut !== 'off' && this.tut !== 'watch') this.endTutorial();   // they've got the hang of it
   }
 
   private refresh() {
-    this.roundTxt.setText('Round ' + this.round + ' / 40');
+    this.roundTxt.setText('Round ' + this.round + ' / ' + ROUNDS);
     this.hud.setText('❤️ ' + this.lives + '\n🪙 ' + this.coins);
     this.updateBar();
   }
@@ -340,8 +407,9 @@ class GameScene extends Phaser.Scene {
     this.running = false;
     if (won) SFX.win(); else SFX.lose();
     journey.end(won, this.kills);
+    this.endTutorial();
     this.msg.setText(won ? 'You win!' : 'Game over!');
-    this.time.delayedCall(1200, () => this.scene.start('over', { round: this.round, kills: this.kills, won }));
+    this.time.delayedCall(1200, () => this.scene.start('over', { round: this.round, kills: this.kills, won, ducks: this.ducksPlaced, lives: this.lives }));
   }
 
   override update(time: number, dt: number) {
@@ -350,26 +418,24 @@ class GameScene extends Phaser.Scene {
       this.spawnT -= dt;
       if (this.spawnT <= 0) {
         const kindAt = this.wave[this.wave.length - this.toSpawn] ?? 'normal';
-        this.spawnT = 700; this.toSpawn--;
+        this.spawnT = TUNE.spawnMs; this.toSpawn--;
         const boss = this.bossRound && this.toSpawn === 0;
         const kind: GooseKind = boss ? 'normal' : kindAt, K = GOOSE[kind];
-        const base = Math.max(1, Math.round((2 + Math.floor(this.round / 2)) * R.hpMul));
-        const hp = boss ? base * 5 : Math.max(1, Math.round(base * K.hp)), g = world.makeGoose(kind);
+        const hp = gooseHp(this.round, R, kind, boss), g = world.makeGoose(kind);
         g.group.scale.setScalar(boss ? 1.7 : K.scale);
         world.dyn.add(g.group);
         this.enemies.push({ t: 0, hp, max: hp, ph: Math.random() * 6, m: g.group, inner: g.inner, bar: g.bar, boss, kind });
       }
     }
     // move geese
-    const speed = ((60 + this.round * 2) / 40) * R.speedMul;
     this.enemies.forEach(e => {
-      e.t += ((e.boss ? speed * 0.7 : speed * GOOSE[e.kind].speed) * dt) / 1000 / world.pathLen;
+      e.t += ((gooseSpeed(this.round, R, e.kind, !!e.boss) / 40) * dt) / 1000 / world.pathLen;   // px/s -> world units
       const p = world.pointAt(e.t), tg = world.tangentAt(e.t);
       e.m.position.copy(p); e.m.rotation.y = Math.atan2(tg.x, tg.z);
       const hop = e.kind === 'runner' ? 70 : 120;                // runners waddle faster
       e.inner.position.y = Math.abs(Math.sin(time / hop + e.ph)) * 0.07;
       e.inner.rotation.z = Math.sin(time / hop + e.ph) * 0.08;
-      if (e.t >= 1) { e.dead = true; this.lives = Math.max(0, this.lives - Math.ceil(e.hp)); this.refresh(); }
+      if (e.t >= 1) { e.dead = true; this.lives = Math.max(0, this.lives - leakCost(!!e.boss)); this.refresh(); }
     });
     // ducks aim and fire
     this.towers.forEach(tw => {
@@ -397,11 +463,11 @@ class GameScene extends Phaser.Scene {
       if (s.t >= 1) {
         s.done = true; world.remove(s.m);
         if (!s.e.dead) {
-          s.e.hp -= Math.max(0.25, s.dmg - GOOSE[s.e.kind].armor);
+          s.e.hp -= hitDamage(s.dmg, s.e.kind);
           s.e.bar.scale.x = Math.max(0.001, (0.66 * s.e.hp) / s.e.max);
           if (s.e.hp <= 0) {
             s.e.dead = true; this.kills++; SFX.pop();
-            this.coins += s.e.boss ? R.popCoins * 5 : s.e.kind === 'armored' ? Math.round(R.popCoins * 1.5) : R.popCoins;
+            this.coins += popReward(s.e.kind, !!s.e.boss, R);
             this.refresh();
           }
         }
@@ -412,13 +478,15 @@ class GameScene extends Phaser.Scene {
 
     if (this.running && this.lives <= 0) this.finish(false);
     else if (this.running && this.toSpawn === 0 && this.enemies.length === 0) {
-      this.coins += Math.round((50 + this.round * 5) * R.bonusMul); this.refresh();
-      if (this.round >= 40) this.finish(true);
+      this.coins += roundBonus(this.round, R); this.refresh();
+      if (this.round >= ROUNDS) this.finish(true);
       else {
-        this.running = false; journey.roundCleared(this.round, 40);
+        this.running = false; journey.roundCleared(this.round, ROUNDS);
+        if (this.tut === 'watch') this.tutorial('upgrade');
         this.msg.setText(`Round clear! ${TOUCH ? 'Tap' : 'Click'} a duck to upgrade it, or place more, then press Start.`);
       }
     }
+    this.hint.update(time);
     this.mini.update({
       ducks: this.towers.map(t => ({ x: t.x, y: t.y, key: t.key, lv: t.lv, selected: t === this.selTower })),
       geese: this.enemies.map(e => ({ x: e.m.position.x * 40 + 400, y: e.m.position.z * 40 + 270, kind: e.kind, boss: !!e.boss })),
@@ -431,7 +499,7 @@ class GameScene extends Phaser.Scene {
 }
 
 /* ================= OverScene (score + leaderboard) ================= */
-type Run = { round: number; kills: number; won: boolean };
+type Run = { round: number; kills: number; won: boolean; ducks: number; lives: number };
 
 class OverScene extends Phaser.Scene {
   private status!: Phaser.GameObjects.Text;
@@ -445,10 +513,10 @@ class OverScene extends Phaser.Scene {
     this.shareState = 'hidden'; canRelayout = false;
     const dy = PORTRAIT ? (H - 960) / 2 : 0;
     const L = PORTRAIT
-      ? { title: 210 + dy, stats: 300 + dy, daily: 345 + dy, status: 420 + dy, detail: 462 + dy, bw: 330, bh: 64,
-          share: { x: W / 2, y: 590 + dy }, note: 634 + dy, board: { x: W / 2, y: 700 + dy }, again: { x: W / 2, y: 810 + dy } }
-      : { title: 100, stats: 185, daily: 222, status: 280, detail: 318, bw: 210, bh: 56,
-          share: { x: W / 2, y: 410 }, note: 452, board: { x: W / 2 - 240, y: 410 }, again: { x: W / 2 + 240, y: 410 } };
+      ? { title: 180 + dy, stats: 265 + dy, daily: 305 + dy, status: 370 + dy, detail: 404 + dy, bw: 330, bh: 64,
+          share: { x: W / 2, y: 640 + dy }, note: 684 + dy, board: { x: W / 2, y: 750 + dy }, again: { x: W / 2, y: 850 + dy } }
+      : { title: 78, stats: 150, daily: 186, status: 236, detail: 262, bw: 250, bh: 56,
+          share: { x: W / 2, y: 418 }, note: 458, board: { x: W / 2 - 270, y: 418 }, again: { x: W / 2 + 270, y: 418 } };
     this.add.rectangle(0, 0, W, H, 0x1f4a22).setOrigin(0);
     this.add.text(W / 2, L.title, d.won ? 'You Win! 🏆' : 'Game Over', {
       fontFamily: FONT, fontSize: '64px', fontStyle: 'bold', color: '#ffd34d', stroke: '#2c1a0b', strokeThickness: 8,
@@ -463,8 +531,8 @@ class OverScene extends Phaser.Scene {
       fontFamily: FONT, fontSize: '24px', fontStyle: 'bold', color: '#fff', align: 'center', wordWrap: { width: W - 40 },
     }).setOrigin(0.5);
     this.detail = this.add.text(W / 2, L.detail, '', {
-      fontFamily: FONT, fontSize: px(19), color: '#cfe8c8', align: 'center', wordWrap: { width: W - 40 },
-    }).setOrigin(0.5);
+      fontFamily: FONT, fontSize: px(18), color: '#cfe8c8', align: 'center', wordWrap: { width: W - 40 }, lineSpacing: 6,
+    }).setOrigin(0.5, 0);
 
     woodButton(this, L.board.x, L.board.y, L.bw, L.bh, 'Leaderboard', () => { SFX.click(); journey.action('leaderboard_opened', 'game_over'); showLeaderboard(this); });
     this.shareBtn = woodButton(this, L.share.x, L.share.y, L.bw, L.bh, 'Comment my score', () => this.share());
@@ -498,11 +566,25 @@ class OverScene extends Phaser.Scene {
     }
     const r = res.data;
     this.status.setText(`u/${r.username}: #${r.daily.rank} today  •  #${r.allTime.rank} all-time`);
-    this.detail.setText(r.newAllTimeBest ? 'New all-time best! 🏆'
+    const best = r.newAllTimeBest ? 'New all-time best! 🏆'
       : r.newDailyBest ? 'New best for today!'
-      : `Your best today: ${fmtRun(r.daily)} with ${r.daily.kills} geese`);
-    const note = this.unlockNote();
-    if (note) this.detail.setText(this.detail.text + '\n' + note);
+      : `Your best today: ${fmtRun(r.daily)} with ${r.daily.kills} geese`;
+    // streak: a newly unlocked reward beats a plain streak update
+    const st = r.streak;
+    let streak = '';
+    if (st.unlocked) {
+      streak = `${st.unlocked.emoji} ${st.count}-day streak! You unlocked ${st.unlocked.name} for your ducks.`;
+      world.setCosmetic(st.reward); rememberCosmetic(st.reward);
+    } else if (st.extended) {
+      streak = `🔥 ${st.count}-day streak!` + (st.next ? ` ${st.next.emoji} ${st.next.name} at ${st.next.days} days.` : '');
+    } else if (st.count) {
+      streak = `🔥 ${st.count}-day streak. Come back tomorrow to keep it going.`;
+    }
+    // community goal: what this run added
+    const cm = r.community, sub = cm.subreddit ? `r/${cm.subreddit}` : 'This post';
+    const goal = (d.kills ? `Your ${fmtNum(d.kills)} geese pushed ${sub} to` : `${sub} is at`) + ` ${fmtNum(cm.geese)} / ${fmtNum(cm.goal)} geese today` +
+      (cm.geese >= cm.goal ? '. Goal reached! 🎉' : '.');
+    this.detail.setText([best, streak, goal, this.unlockNote()].filter(Boolean).join('\n'));
     if (!r.shared) { this.shareState = 'ready'; this.shareBtn.setVisible(true); this.shareNote.setVisible(true); }
   }
 

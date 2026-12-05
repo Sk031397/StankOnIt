@@ -1,13 +1,36 @@
-/** One leaderboard row. `won` means all 40 rounds were survived. */
+import { ROUNDS } from './balance';
+import type { Community, Cosmetic, Yesterday } from './community';
+
+/** One leaderboard row. `won` means every round was survived. */
 export type ScoreEntry = {
   rank: number;       // 1-based
   username: string;
   round: number;
   kills: number;
   won: boolean;
+  lives: number;      // lives left (only meaningful for wins)
+  streak: number;     // current daily streak (0 if broken)
 };
 
-export type Standing = { rank: number; round: number; kills: number; won: boolean };
+export type Standing = { rank: number; round: number; kills: number; won: boolean; lives: number };
+
+/** The player's daily streak and the cosmetic it has earned. */
+export type StreakInfo = {
+  count: number;                    // current streak (0 if broken)
+  best: number;
+  playedToday: boolean;
+  reward: Cosmetic;                 // best cosmetic unlocked so far
+  next: { days: number; name: string; emoji: string } | null;
+};
+
+/** GET /api/status: everything the splash and game need about the player and this post. */
+export type StatusResponse = {
+  type: 'status';
+  username: string | null;          // null when logged out
+  community: Community;
+  streak: StreakInfo | null;
+  yesterday: Yesterday | null;
+};
 
 export type LeaderboardResponse = {
   type: 'leaderboard';
@@ -15,9 +38,10 @@ export type LeaderboardResponse = {
   daily: ScoreEntry[];              // this post (one post per day)
   allTime: ScoreEntry[];
   me: { daily: Standing | null; allTime: Standing | null };
+  community: Community;
 };
 
-export type SubmitScoreRequest = { round: number; kills: number; won: boolean };
+export type SubmitScoreRequest = { round: number; kills: number; won: boolean; lives: number; ducks: number };
 
 export type SubmitScoreResponse = {
   type: 'score';
@@ -27,23 +51,30 @@ export type SubmitScoreResponse = {
   daily: Standing;
   allTime: Standing;
   shared: boolean;                  // already commented on this post
+  community: Community;             // after adding this run
+  streak: StreakInfo & {
+    extended: boolean;              // this run started or extended the streak
+    unlocked: { name: string; emoji: string } | null;   // reward unlocked by this run
+  };
 };
 
 export type ShareResponse = { type: 'share'; commentId: string };
 
 export type ErrorResponse = { status: 'error'; message: string };
 
-export const MAX_ROUND = 40;
+export const MAX_ROUND = ROUNDS;
 
 /**
- * Sorted-set score: rounds first, then kills. A win ranks above any loss at round 40.
- * kills stays far below 100000 (the daily cap is a few thousand), so the parts never overlap.
+ * Sorted-set score. Losses rank by round reached, then kills. Wins rank above every loss,
+ * then by lives left, then kills (a win pops every goose, so kills alone would tie).
+ * kills < 1000 and lives < 100 per run, so the parts never overlap.
  */
-export function encodeScore(s: SubmitScoreRequest): number {
-  return (s.won ? MAX_ROUND + 1 : s.round) * 100000 + s.kills;
+export function encodeScore(s: Pick<SubmitScoreRequest, 'round' | 'kills' | 'won' | 'lives'>): number {
+  return s.won ? (MAX_ROUND + 1) * 100000 + s.lives * 1000 + s.kills : s.round * 100000 + s.kills;
 }
 
-export function decodeScore(n: number): { round: number; kills: number; won: boolean } {
+export function decodeScore(n: number): { round: number; kills: number; won: boolean; lives: number } {
   const r = Math.floor(n / 100000);
-  return { round: Math.min(r, MAX_ROUND), kills: n % 100000, won: r > MAX_ROUND };
+  if (r > MAX_ROUND) return { round: MAX_ROUND, won: true, lives: Math.floor((n % 100000) / 1000), kills: n % 1000 };
+  return { round: r, kills: n % 100000, won: false, lives: 0 };
 }

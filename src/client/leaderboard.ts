@@ -33,12 +33,12 @@ export function saveLocal(run: SubmitScoreRequest) {
   Store.set('duck_scores', s.slice(0, 10));
 }
 
-/** "R23" for a loss, "WON" for surviving every round. */
-export const fmtRun = (s: { round: number; won: boolean }) => (s.won ? 'WON' : 'R' + s.round);
+/** "R7" for a loss, "♥14" (lives left) for surviving every round. */
+export const fmtRun = (s: { round: number; won: boolean; lives?: number }) => (s.won ? '♥' + (s.lives ?? 0) : 'R' + s.round);
 
 const row = (e: ScoreEntry) =>
   (e.rank + '.').padEnd(3) + (e.username.length > 13 ? e.username.slice(0, 12) + '…' : e.username).padEnd(14) +
-  fmtRun(e).padStart(4) + String(e.kills).padStart(6);
+  fmtRun(e).padStart(4) + String(e.kills).padStart(6) + (e.streak > 1 ? ' 🔥' + e.streak : '');
 
 const mine = (label: string, s: Standing | null) => (s ? `${label} #${s.rank} (${fmtRun(s)}, ${s.kills})` : `${label} -`);
 

@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { DUCK_STATS, ROUNDS } from '../shared/balance';
+import { UNLOCK_ROUND } from '../shared/maps';
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -45,11 +47,12 @@ export function relayoutOnRotate(canReload: () => boolean) {
 export const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 export const FONT = '"Trebuchet MS", system-ui, sans-serif';
 
+/** Duck names and icons; the numbers (cost, range, damage, fire rate) live in shared/balance.ts. */
 export const DUCKS = {
-  quack: { n: 'Quack', c: 200, r: 100, dmg: 1, rate: 500, e: '🦆' },
-  bread: { n: 'Bread', c: 450, r: 130, dmg: 2, rate: 800, e: '🍞' },
-  frost: { n: 'Frost', c: 300, r: 110, dmg: 1, rate: 350, e: '❄️' },
-  laser: { n: 'Laser', c: 600, r: 160, dmg: 3, rate: 300, e: '🕶️' },
+  quack: { n: 'Quack', e: '🦆', ...DUCK_STATS.quack },
+  bread: { n: 'Bread', e: '🍞', ...DUCK_STATS.bread },
+  frost: { n: 'Frost', e: '❄️', ...DUCK_STATS.frost },
+  laser: { n: 'Laser', e: '🕶️', ...DUCK_STATS.laser },
 };
 
 export function woodButton(s: Phaser.Scene, x: number, y: number, w: number, h: number,
@@ -118,11 +121,11 @@ export function soundButton(s: Phaser.Scene, x: number, y: number) {
 export const HOWTO =
   '1. Pick a duck, then tap the grass to place it.\n' +
   '2. Press Start to send the geese. Each pop earns 🪙.\n' +
-  '3. Geese that reach the end cost you lives.\n' +
+  '3. Each goose that reaches the end costs a life (a boss costs 5).\n' +
   '4. Tap a placed duck to upgrade it (up to Lv 3) or sell it.\n' +
-  '5. Survive 40 rounds. Round 10 unlocks a new level.\n\n' +
+  `5. Survive ${ROUNDS} rounds. Reaching round ${UNLOCK_ROUND} unlocks a new level.\n\n` +
   'Runner geese are fast but fragile. Armored geese take half a point less from every hit, so Bread and Laser handle them best.\n\n' +
-  'Drag to orbit, pinch or scroll to zoom.';
+  'Play the daily on consecutive days for a 🔥 streak: it unlocks party hats, crowns and golden ducks.';
 
 export type Score = { name: string; round: number; kills: number };
 

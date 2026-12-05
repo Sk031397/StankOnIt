@@ -23,6 +23,8 @@ export type MapDef = {
   id: MapId;
   name: string;
   blurb: string;
+  /** Goose health multiplier: later levels are tougher (applied to daily and practice runs). */
+  hpMul: number;
   path: [number, number][];
   pond: { x: number; y: number; rx: number; ry: number };
   trees: [x: number, y: number, scale: number][];
@@ -32,7 +34,7 @@ export type MapDef = {
 
 export const MAPS: MapDef[] = [
   {
-    id: 'pond-park', name: 'Pond Park', blurb: 'A sunny park with a lily pond.',
+    id: 'pond-park', name: 'Pond Park', blurb: 'A sunny park with a lily pond.', hpMul: 1,
     path: [
       [-20, 120], [150, 120], [210, 210], [120, 330], [260, 420], [340, 300],
       [310, 150], [430, 100], [570, 150], [650, 250], [560, 340], [620, 430], [820, 420],
@@ -49,7 +51,7 @@ export const MAPS: MapDef[] = [
     },
   },
   {
-    id: 'frosty-fen', name: 'Frosty Fen', blurb: 'Snowfall over a frozen lake.',
+    id: 'frosty-fen', name: 'Frosty Fen', blurb: 'Snowfall over a frozen lake.', hpMul: 1.1,
     path: [
       [-20, 470], [140, 470], [200, 380], [360, 360], [420, 250], [380, 130], [480, 70],
       [600, 110], [640, 220], [560, 320], [560, 440], [680, 480], [740, 390], [820, 360],
@@ -66,7 +68,7 @@ export const MAPS: MapDef[] = [
     },
   },
   {
-    id: 'desert-oasis', name: 'Desert Oasis', blurb: 'Hot sand, cacti and a palm-fringed oasis.',
+    id: 'desert-oasis', name: 'Desert Oasis', blurb: 'Hot sand, cacti and a palm-fringed oasis.', hpMul: 1.2,
     path: [
       [-20, 90], [180, 80], [260, 160], [180, 260], [200, 400], [330, 480], [450, 400],
       [560, 470], [660, 390], [620, 240], [700, 120], [820, 110],
@@ -83,7 +85,7 @@ export const MAPS: MapDef[] = [
     },
   },
   {
-    id: 'moonlit-meadow', name: 'Moonlit Meadow', blurb: 'Lamplight, fireflies and a starry sky.',
+    id: 'moonlit-meadow', name: 'Moonlit Meadow', blurb: 'Lamplight, fireflies and a starry sky.', hpMul: 1.3,
     path: [
       [-20, 270], [120, 270], [160, 120], [300, 90], [340, 250], [280, 420], [420, 470],
       [520, 330], [640, 220], [700, 320], [820, 360],
@@ -103,5 +105,5 @@ export const MAPS: MapDef[] = [
 
 export const mapById = (id: string): MapDef | undefined => MAPS.find(m => m.id === id);
 
-/** Rounds to reach on a level to unlock the next one. */
-export const UNLOCK_ROUND = 10;
+/** Round to reach on a level to unlock the next one (of 10). */
+export const UNLOCK_ROUND = 6;

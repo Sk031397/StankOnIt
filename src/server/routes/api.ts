@@ -2,18 +2,22 @@ import { Hono } from 'hono';
 import { context, redis, reddit } from '@devvit/web/server';
 import {
   MAX_ROUND, decodeScore, encodeScore,
-  type ErrorResponse, type LeaderboardResponse, type ScoreEntry, type ShareResponse,
-  type Standing, type SubmitScoreRequest, type SubmitScoreResponse,
+  type ErrorResponse, type LeaderboardResponse, type ScoreEntry, type ShareResponse, type Standing,
+  type StatusResponse, type StreakInfo, type SubmitScoreRequest, type SubmitScoreResponse,
 } from '../../shared/api';
 import { dailyChallenge, isDateKey, maxKills, todayKey } from '../../shared/daily';
+import {
+  FIRST_GOAL, activeStreak, nextReward, nextStreak, rewardFor,
+  type Community, type Streak, type Yesterday,
+} from '../../shared/community';
 import { ensureScoreThread } from '../core/post';
+import { keys } from '../core/keys';
 
 export const api = new Hono();
 
 const TOP = 8;
-const allKey = 'lb:all';
-const postKey = (postId: string) => `lb:post:${postId}`;
-const sharedKey = (postId: string, user: string) => `lb:shared:${postId}:${user}`;
+const MAX_DUCKS = 150;              // more than fit on any island
+const MIN_RUN_MS = 20_000;          // a real 10-round run takes minutes; blocks replayed/spammed submissions
 
 /** This post's challenge. Daily posts store their date in postData; anything else uses today. */
 function challenge() {
@@ -23,9 +27,37 @@ function challenge() {
 
 const err = (message: string): ErrorResponse => ({ status: 'error', message });
 
+/* ----- streaks ----- */
+async function getStreak(user: string): Promise<Streak | null> {
+  const h = await redis.hGetAll(keys.streak(user));
+  return h.last ? { last: h.last, count: Number(h.count ?? 0), best: Number(h.best ?? 0) } : null;
+}
+function streakInfo(s: Streak | null): StreakInfo {
+  const today = todayKey(), best = s?.best ?? 0, next = nextReward(best);
+  return {
+    count: activeStreak(s, today), best, playedToday: s?.last === today,
+    reward: rewardFor(best)?.id ?? 'none',
+    next: next ? { days: next.days, name: next.name, emoji: next.emoji } : null,
+  };
+}
+
+/* ----- community goal ----- */
+async function community(postId: string): Promise<Community> {
+  const [h, players] = await Promise.all([redis.hGetAll(keys.community(postId)), redis.zCard(keys.board(postId))]);
+  const fromPost = Number(context.postData?.goal ?? 0);
+  return {
+    geese: Number(h.geese ?? 0), ducks: Number(h.ducks ?? 0), runs: Number(h.runs ?? 0), players,
+    goal: Number(h.goal ?? 0) || fromPost || FIRST_GOAL,
+    subreddit: context.subredditName ?? '',
+  };
+}
+
+/* ----- leaderboards ----- */
 async function top(key: string): Promise<ScoreEntry[]> {
   const rows = await redis.zRange(key, 0, TOP - 1, { by: 'rank', reverse: true });
-  return rows.map((r, i) => ({ rank: i + 1, username: r.member, ...decodeScore(r.score) }));
+  const streaks = await Promise.all(rows.map(r => getStreak(r.member)));
+  const today = todayKey();
+  return rows.map((r, i) => ({ rank: i + 1, username: r.member, ...decodeScore(r.score), streak: activeStreak(streaks[i] ?? null, today) }));
 }
 
 /** Rank counted from the top (1 = best). Ties share the order Redis gives them. */
@@ -46,26 +78,46 @@ async function keepBest(key: string, user: string, score: number): Promise<boole
 /** Validate a run against this post's rules so impossible scores never reach the board. */
 function parseRun(body: unknown): SubmitScoreRequest | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { round, kills, won } = body as Record<string, unknown>;
-  if (!Number.isInteger(round) || !Number.isInteger(kills) || typeof won !== 'boolean') return null;
-  const r = round as number, k = kills as number;
-  if (r < 0 || r > MAX_ROUND || k < 0 || k > maxKills(r, challenge().rules)) return null;
-  if (won && r !== MAX_ROUND) return null;
-  return { round: r, kills: k, won };
+  const { round, kills, won, lives, ducks } = body as Record<string, unknown>;
+  if (![round, kills, lives, ducks].every(Number.isInteger) || typeof won !== 'boolean') return null;
+  const r = round as number, k = kills as number, l = lives as number, d = ducks as number, rules = challenge().rules;
+  if (r < 0 || r > MAX_ROUND || k < 0 || k > maxKills(r, rules) || d < 0 || d > MAX_DUCKS) return null;
+  if (won ? r !== MAX_ROUND || l < 1 || l > rules.lives : l !== 0) return null;
+  return { round: r, kills: k, won, lives: l, ducks: d };
 }
+
+/** Splash and game: the player, this post's community goal, streak and yesterday's recap. */
+api.get('/status', async (c) => {
+  const { postId } = context;
+  if (!postId) return c.json(err('postId is required'), 400);
+  try {
+    const username = (await reddit.getCurrentUsername()) ?? null;
+    const [comm, streak] = await Promise.all([community(postId), username ? getStreak(username) : null]);
+    const y = context.postData?.yesterday;
+    return c.json<StatusResponse>({
+      type: 'status', username, community: comm,
+      streak: username ? streakInfo(streak) : null,
+      yesterday: y && typeof y === 'object' ? (y as unknown as Yesterday) : null,
+    });
+  } catch (error) {
+    console.error(`Status error for post ${postId}:`, error);
+    return c.json(err('Could not load status'), 500);
+  }
+});
 
 api.get('/leaderboard', async (c) => {
   const { postId } = context;
   if (!postId) return c.json(err('postId is required'), 400);
   try {
     const username = (await reddit.getCurrentUsername()) ?? null;
-    const [daily, allTime, myDaily, myAll] = await Promise.all([
-      top(postKey(postId)), top(allKey),
-      username ? standing(postKey(postId), username) : null,
-      username ? standing(allKey, username) : null,
+    const [daily, allTime, myDaily, myAll, comm] = await Promise.all([
+      top(keys.board(postId)), top(keys.allTime),
+      username ? standing(keys.board(postId), username) : null,
+      username ? standing(keys.allTime, username) : null,
+      community(postId),
     ]);
     return c.json<LeaderboardResponse>({
-      type: 'leaderboard', username, daily, allTime, me: { daily: myDaily, allTime: myAll },
+      type: 'leaderboard', username, daily, allTime, me: { daily: myDaily, allTime: myAll }, community: comm,
     });
   } catch (error) {
     console.error(`Leaderboard error for post ${postId}:`, error);
@@ -83,16 +135,35 @@ api.post('/score', async (c) => {
   if (!run) return c.json(err('Invalid score'), 400);
 
   try {
-    const score = encodeScore(run);
-    const [newDailyBest, newAllTimeBest] = await Promise.all([
-      keepBest(postKey(postId), username, score), keepBest(allKey, username, score),
+    const last = Number((await redis.get(keys.lastRun(postId, username))) ?? 0);
+    if (Date.now() - last < MIN_RUN_MS) return c.json(err('Slow down: that run was too quick to count'), 429);
+    await redis.set(keys.lastRun(postId, username), String(Date.now()), { expiration: new Date(Date.now() + 86_400_000) });
+
+    const score = encodeScore(run), ch = challenge();
+    const [newDailyBest, newAllTimeBest, prevStreak] = await Promise.all([
+      keepBest(keys.board(postId), username, score), keepBest(keys.allTime, username, score), getStreak(username),
+      // every run counts toward the community goal, not just personal bests
+      redis.hIncrBy(keys.community(postId), 'geese', run.kills),
+      redis.hIncrBy(keys.community(postId), 'ducks', run.ducks),
+      redis.hIncrBy(keys.community(postId), 'runs', 1),
     ]);
-    const [daily, allTime, shared] = await Promise.all([
-      standing(postKey(postId), username), standing(allKey, username), redis.get(sharedKey(postId, username)),
+
+    // streak: only a run on today's daily post starts or extends it
+    const updated = nextStreak(prevStreak, ch.date, todayKey());
+    if (updated) await redis.hSet(keys.streak(username), { last: updated.last, count: String(updated.count), best: String(updated.best) });
+    const before = rewardFor(prevStreak?.best ?? 0), after = rewardFor(updated?.best ?? prevStreak?.best ?? 0);
+
+    const [daily, allTime, shared, comm] = await Promise.all([
+      standing(keys.board(postId), username), standing(keys.allTime, username),
+      redis.get(keys.shared(postId, username)), community(postId),
     ]);
     return c.json<SubmitScoreResponse>({
       type: 'score', username, newDailyBest, newAllTimeBest,
-      daily: daily!, allTime: allTime!, shared: !!shared,
+      daily: daily!, allTime: allTime!, shared: !!shared, community: comm,
+      streak: {
+        ...streakInfo(updated ?? prevStreak), extended: !!updated,
+        unlocked: after && after.id !== before?.id ? { name: after.name, emoji: after.emoji } : null,
+      },
     });
   } catch (error) {
     console.error(`Score error for post ${postId}:`, error);
@@ -112,20 +183,20 @@ api.post('/share', async (c) => {
   if (!username) return c.json(err('Log in to Reddit to share'), 401);
 
   try {
-    if (await redis.get(sharedKey(postId, username))) return c.json(err('Already shared on this post'), 409);
-    const me = await standing(postKey(postId), username);
+    if (await redis.get(keys.shared(postId, username))) return c.json(err('Already shared on this post'), 409);
+    const me = await standing(keys.board(postId), username);
     if (!me) return c.json(err('Play a run first'), 400);
 
     const ch = challenge();
     const result = me.won
-      ? `I survived all ${MAX_ROUND} rounds and popped ${me.kills} geese!`
+      ? `I survived all ${MAX_ROUND} rounds with ${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left and popped ${me.kills} geese!`
       : `I held the pond until round ${me.round} and popped ${me.kills} geese.`;
     const text = `🦆 **Duck Defense Daily #${ch.day}: ${ch.twist.name} on ${ch.map.name}**\n\n` +
       `${result} That's #${me.rank} on today's leaderboard. Can you beat it?`;
 
     const thread = await ensureScoreThread(postId);
     const comment = await reddit.submitComment({ id: thread, text, runAs: 'USER' });
-    await redis.set(sharedKey(postId, username), comment.id);
+    await redis.set(keys.shared(postId, username), comment.id);
     return c.json<ShareResponse>({ type: 'share', commentId: comment.id });
   } catch (error) {
     console.error(`Share error for post ${postId}:`, error);

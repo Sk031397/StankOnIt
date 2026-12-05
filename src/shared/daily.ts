@@ -5,8 +5,10 @@
  * Practice runs (the Levels menu) use standard rules on a chosen map and never reach a leaderboard.
  */
 import { MAPS, type MapDef } from './maps';
+import { TUNE, geeseInRound, type DuckKey, type GooseKind } from './balance';
+export { GOOSE, geeseInRound, type GooseKind } from './balance';
 
-export type DuckId = 'quack' | 'bread' | 'frost' | 'laser';
+export type DuckId = DuckKey;
 
 export type Rules = {
   startCoins: number;
@@ -18,7 +20,7 @@ export type Rules = {
   bonusMul: number;     // end-of-round bonus multiplier
   costMul: Record<DuckId, number>;
   banned: DuckId[];
-  bossEvery: number;    // a boss goose closes every Nth round
+  bossEvery: number;    // a boss goose closes every Nth round (and always the final round)
 };
 
 export type Twist = { id: string; name: string; desc: string; apply: (r: Rules) => void };
@@ -44,14 +46,14 @@ export const TWISTS: Twist[] = [
     apply: r => { r.banned = ['bread']; r.startCoins += 150; } },
   { id: 'thick-feathers', name: 'Thick Feathers', desc: 'Geese have 50% more health. Round bonuses are doubled.',
     apply: r => { r.hpMul *= 1.5; r.bonusMul = 2; } },
-  { id: 'tight-budget', name: 'Tight Budget', desc: 'Start with only 400 coins, but every duck is 20% cheaper.',
-    apply: r => { r.startCoins = 400; (Object.keys(r.costMul) as DuckId[]).forEach(k => { r.costMul[k] *= 0.8; }); } },
+  { id: 'tight-budget', name: 'Tight Budget', desc: 'Start with only 450 coins, but every duck is 20% cheaper.',
+    apply: r => { r.startCoins = 450; (Object.keys(r.costMul) as DuckId[]).forEach(k => { r.costMul[k] *= 0.8; }); } },
   { id: 'big-flock', name: 'Big Flock', desc: 'Half again as many geese, each a little weaker.',
     apply: r => { r.countMul = 1.5; r.hpMul *= 0.75; } },
   { id: 'laser-sale', name: 'Laser Sale', desc: 'Laser ducks cost half.',
     apply: r => { r.costMul.laser = 0.5; } },
-  { id: 'glass-pond', name: 'Glass Pond', desc: 'Only 40 lives, but each pop pays 20 coins.',
-    apply: r => { r.lives = 40; r.popCoins = 20; } },
+  { id: 'glass-pond', name: 'Glass Pond', desc: 'Only 10 lives, but each pop pays 20 coins.',
+    apply: r => { r.lives = 10; r.popCoins = 20; } },
   { id: 'quack-attack', name: 'Quack Attack', desc: 'Quack ducks only, and they cost 150.',
     apply: r => { r.banned = ['bread', 'frost', 'laser']; r.costMul.quack = 0.75; } },
 ];
@@ -89,15 +91,17 @@ export function dailyMap(day: number): MapDef {
 }
 
 const baseRules = (): Rules => ({
-  startCoins: 650, lives: 100, hpMul: 1, speedMul: 1, countMul: 1, popCoins: 10, bonusMul: 1,
-  costMul: { quack: 1, bread: 1, frost: 1, laser: 1 }, banned: [], bossEvery: 6,
+  startCoins: TUNE.startCoins, lives: TUNE.lives, hpMul: 1, speedMul: 1, countMul: 1, popCoins: TUNE.popCoins, bonusMul: 1,
+  costMul: { quack: 1, bread: 1, frost: 1, laser: 1 }, banned: [], bossEvery: 5,
 });
 
 export const PRACTICE_TWIST: Twist = { id: 'practice', name: 'Practice', desc: 'Standard rules, no leaderboard.', apply: () => {} };
 
 /** A Levels-menu run: standard rules on the chosen map. Waves are seeded per map. */
 export function practiceChallenge(map: MapDef): Challenge {
-  return { mode: 'practice', date: 'practice', seed: 'practice:' + map.id, day: 0, twist: PRACTICE_TWIST, rules: baseRules(), map };
+  const rules = baseRules();
+  rules.hpMul *= map.hpMul;
+  return { mode: 'practice', date: 'practice', seed: 'practice:' + map.id, day: 0, twist: PRACTICE_TWIST, rules, map };
 }
 
 export function dailyChallenge(date: string): Challenge {
@@ -107,26 +111,12 @@ export function dailyChallenge(date: string): Challenge {
     ...baseRules(),
     hpMul: 0.9 + r() * 0.2, speedMul: 0.9 + r() * 0.2,   // small daily wave-mix shift
   };
-  rules.bossEvery = 5 + Math.floor(r() * 4);             // 5..8
+  rules.bossEvery = 3 + Math.floor(r() * 3);             // 3..5, plus the final round
   twist.apply(rules);
-  const day = dayNumber(date);
-  return { mode: 'daily', date, seed: date, day, twist, rules, map: dailyMap(day) };
+  const day = dayNumber(date), map = dailyMap(day);
+  rules.hpMul *= map.hpMul;
+  return { mode: 'daily', date, seed: date, day, twist, rules, map };
 }
-
-/** Geese spawned in a given round (the boss, if any, is the last of them). */
-export function geeseInRound(round: number, rules: Rules): number {
-  return Math.round((6 + round * 2) * rules.countMul);
-}
-
-export type GooseKind = 'normal' | 'runner' | 'armored';
-
-/** Per-kind multipliers. `armor` is subtracted from every hit's damage (Quack/Frost hit for 1). */
-export const GOOSE: Record<GooseKind, { name: string; hp: number; speed: number; armor: number; scale: number }> = {
-  normal: { name: 'Goose', hp: 1, speed: 1, armor: 0, scale: 1 },
-  runner: { name: 'Runner', hp: 0.6, speed: 1.6, armor: 0, scale: 0.8 },
-  armored: { name: 'Armored', hp: 1.6, speed: 0.75, armor: 0.5, scale: 1.1 },
-};
-export const RUNNERS_FROM = 4, ARMORED_FROM = 8;
 
 /**
  * The kinds of geese in a round, in spawn order. Seeded by date and round, so every player
@@ -135,8 +125,9 @@ export const RUNNERS_FROM = 4, ARMORED_FROM = 8;
  */
 export function waveKinds(seed: string, round: number, rules: Rules): GooseKind[] {
   const r = rng(`duck-defense:wave:${seed}:${round}`);
-  const runner = round >= RUNNERS_FROM ? Math.min(0.35, 0.1 + 0.01 * round) : 0;
-  const armored = round >= ARMORED_FROM ? Math.min(0.3, 0.05 + 0.008 * round) : 0;
+  const m = TUNE.mix;
+  const runner = round >= TUNE.runnersFrom ? Math.min(m.runner.max, m.runner.start + m.runner.perRound * (round - TUNE.runnersFrom)) : 0;
+  const armored = round >= TUNE.armoredFrom ? Math.min(m.armored.max, m.armored.start + m.armored.perRound * (round - TUNE.armoredFrom)) : 0;
   return Array.from({ length: geeseInRound(round, rules) }, () => {
     const v = r();
     return v < runner ? 'runner' : v < runner + armored ? 'armored' : 'normal';

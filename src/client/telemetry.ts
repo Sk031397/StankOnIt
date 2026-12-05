@@ -22,7 +22,7 @@ export const journey = {
     if (telemetry.getActiveJourneyId()) await telemetry.endJourney({ complete: false });
     return telemetry.startJourney();
   }),
-  /** Round cleared: progress through the 40 rounds. */
+  /** Round cleared: progress through the run's rounds. */
   roundCleared: (round: number, total: number) =>
     track('progress', () => telemetry.progress({ progress: Math.min(1, round / total), action: 'round_cleared', actionDetails: `round_${round}` })),
   /** A committed, stateless action, e.g. duck_placed / view_toggled / leaderboard_opened. */
