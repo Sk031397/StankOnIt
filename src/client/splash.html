@@ -1,29 +1,13 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, width=device-width, height=device-height, user-scalable=0" />
-  <title>Stank On It</title>
-  <link rel="stylesheet" href="splash.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Duck Defense</title>
+  <link rel="stylesheet" href="./splash.css">
 </head>
-<body class="app">
-  <div class="menu">
-    <button class="btn primary" id="start-button">Play</button>
-    <div class="row">
-      <button class="btn" id="howto-button">How to Play</button>
-      <button class="btn" id="leaderboard-button">Leaderboard</button>
-    </div>
-  </div>
-
-  <dialog id="howto">
-    <h2>How to Play</h2>
-    <ol>
-      <li>Three floors of doors line the bank. Watch them open.</li>
-      <li>Tap a door to shoot a bandit before he grabs the cash.</li>
-      <li>Don't shoot the customers. Collect bags of money for bonus points.</li>
-    </ol>
-    <button class="btn" id="howto-close">Got it, partner</button>
-  </dialog>
-  <script type="module" src="splash.ts" defer></script>
+<body>
+  <div id="game"></div>
+  <script type="module" src="./splash.ts"></script>
 </body>
 </html>

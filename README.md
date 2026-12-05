@@ -1,31 +1,54 @@
-## Devvit Phaser Starter
+# Duck Defense
 
-A starter to build web applications on Reddit's developer platform
+A 3D tower-defense game for Reddit, built on [Devvit Web](https://developers.reddit.com/). Geese march across a pond-side island; place ducks to pop them before they reach the end. Survive 40 rounds.
 
-- [Devvit](https://developers.reddit.com/): A way to build and deploy immersive games on Reddit
-- [Vite](https://vite.dev/): For compiling the webView
-- [Phaser](https://phaser.io/): 2D game engine
-- [Hono](https://hono.dev/): For backend logic
-- [TypeScript](https://www.typescriptlang.org/): For type safety
+## How it plays
 
-## Getting Started
+- Pick a duck from the panel, then tap the grass to place it (not on the path).
+- Press **Start** to send a round of geese. Each goose popped earns coins; geese that get through cost lives.
+- Four ducks: **Quack** (balanced), **Bread** (heavy hits), **Frost** (rapid fire), **Laser** (long range, big damage).
+- Tap a placed duck to **upgrade** it (up to Lv 3: +1 damage, +15% range, 15% faster each level) or **sell** it for 60% of what you spent.
+- Three kinds of geese: regular geese, **Runners** from round 4 (fast, fragile) and **Armored** geese from round 8 (tough, every hit does half a point less), plus a boss.
+- Drag to orbit the camera, pinch or scroll to zoom, or switch to a top-down view. Works in portrait on phones and landscape on desktop.
 
-> Make sure you have Node 22 downloaded on your machine before running!
+## Daily challenge
 
-1. Run `npm create devvit@latest --template=phaser`
-2. Go through the installation wizard. You will need to create a Reddit account and connect it to Reddit developers
-3. Copy the command on the success page into your terminal
+Every day at 09:00 UTC the app posts **Duck Defense Daily #N** to the subreddit. Each day's rules are generated from its date, so everyone on that post plays the same challenge:
 
-## Commands
+- One rule twist, e.g. *Goose Rush* (faster geese, bigger payouts), *Bread Shortage* (no Bread ducks), *Quack Attack* (Quack ducks only).
+- A boss goose every 5 to 8 rounds.
+- A small daily shift in goose health and speed.
 
-- `npm run dev`: Starts a development server where you can develop your application live on Reddit.
-- `npm run build`: Builds your client and server projects
-- `npm run deploy`: Uploads a new version of your app
-- `npm run launch`: Publishes your app for review
-- `npm run login`: Logs your CLI into Reddit
-- `npm run type-check`: Type checks, lints, and prettifies your app
+Older posts keep their own day's rules.
 
-## Credits
+## Community
 
-Thanks to the Phaser team for [providing a great template](https://github.com/phaserjs/template-vite-ts)!
-# StankOnIt
+- **Leaderboards:** a board per daily post and an all-time board, ranked by round reached, then geese popped, under Reddit usernames. Each player keeps their best run.
+- **Comment my score:** after a run, a player can post their result as a reply to the post's stickied score thread, from their own account. Only on an explicit tap, once per post.
+
+## Moderator tools
+
+- Subreddit menu **Open today's Duck Defense daily**: creates today's post, or opens it if it already exists.
+- Installing the app creates today's post and its score thread.
+
+## Development
+
+Requires Node 24 (see `.nvmrc`).
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Playtest live on Reddit (`devvit playtest`) |
+| `npm run build` | Build client and server |
+| `npm run test:types` | Type-check all projects |
+| `npm run lint` | ESLint |
+| `npm run deploy` | Type-check, lint, and upload a new version |
+| `npm run launch` | Deploy and publish for review |
+| `npm run login` | Log the CLI into Reddit |
+
+### Layout
+
+- `src/client/`: Phaser HUD (`splash.ts`, `game.ts`) over a Three.js scene (`world.ts`), plus leaderboard UI and Journeys telemetry.
+- `src/server/`: Hono routes for the leaderboard and score comments (`routes/api.ts`), daily post creation (`core/post.ts`), the scheduler, install trigger, and menu.
+- `src/shared/`: daily challenge generation (`daily.ts`) and API types (`api.ts`), shared by client and server.
+
+Built with Devvit, Vite, Phaser, Three.js, Hono and TypeScript. Started from the [Devvit Phaser template](https://github.com/phaserjs/template-vite-ts).
