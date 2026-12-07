@@ -21,6 +21,9 @@ export function isUnlocked(map: MapDef) {
 export function recordRun(map: MapDef, round: number): MapDef | null {
   const p = load();
   const before = MAPS.filter(isUnlocked);
-  if (round > (p[map.id] ?? 0)) { p[map.id] = round; Store.set(KEY, p); }
-  return MAPS.find(m => isUnlocked(m) && !before.includes(m)) ?? null;
+  if (round > (p[map.id] ?? 0)) {
+    p[map.id] = round;
+    Store.set(KEY, p);
+  }
+  return MAPS.find((m) => isUnlocked(m) && !before.includes(m)) ?? null;
 }

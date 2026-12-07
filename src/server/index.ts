@@ -15,7 +15,7 @@ internal.route('/forms', forms);
 
 app.route('/api', api);
 app.route('/internal', internal);
-app.route('/api/telemetry',journeys);
+app.route('/api/telemetry', journeys);
 serve({
   fetch: app.fetch,
   createServer,

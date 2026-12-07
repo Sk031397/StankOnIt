@@ -18,9 +18,9 @@ A 3D tower-defense game for Reddit, built on [Devvit Web](https://developers.red
 
 ## Daily challenge
 
-Every day at 09:00 UTC the app posts **Duck Defense Daily #N** to the subreddit. Each day's rules are generated from its date, so everyone on that post plays the same challenge:
+Every day at 09:00 UTC (or the hour a moderator picks in the schedule form) the app posts **Duck Defense Daily #N** to the subreddit. Each day's rules are generated from its date, so everyone on that post plays the same challenge:
 
-- One rule twist, e.g. *Goose Rush* (faster geese, bigger payouts), *Bread Shortage* (no Bread ducks), *Quack Attack* (Quack ducks only).
+- One rule twist, e.g. _Goose Rush_ (faster geese, bigger payouts), _Bread Shortage_ (no Bread ducks), _Quack Attack_ (Quack ducks only).
 - A boss goose every 3 to 4 rounds, and always in round 5.
 - A small daily shift in goose health and speed.
 
@@ -43,25 +43,39 @@ Four worlds, each with its own look and a signature rule (Picnic Basket, Black I
 - **Yesterday's recap:** each new daily post records how the previous day went (players, community total vs goal, top 3). The splash shows it, and the stickied score thread opens with **yesterday's champions**: username, result and map.
 - **Comment my score:** after a run, a player can post their result as a reply to the post's stickied score thread, from their own account. Only on an explicit tap, once per post.
 
+## Challenge posts
+
+- Any member can use the subreddit menu item **Create a Duck Defense challenge**: pick a world, a twist (or "Surprise me") and an optional message. The app makes a new post of the same game with its own leaderboard and its own community boss (2,000 HP), and takes the creator to it.
+- Scores on a challenge count toward the all-time leaderboard, but challenges never build or extend daily streaks.
+- Limits: 3 challenges per player and 30 per subreddit each UTC day.
+
+## Your subreddit's identity
+
+- **Names from your community:** the lemonade stand sign reads "r/yoursub Lemonade", the weekly boss is "The Great r/yoursub Goose", and every other day's boss is named after the previous day's champion ("u/name's Goose").
+- **Make Duck Defense yours** (moderator menu): set the boss name, the stand sign, a theme line shown on the title screen, rename up to three twists with your own names and descriptions, and switch on champion flair. New posts copy these settings when they are made, so older posts keep their look.
+- **Vote on tomorrow's twist:** each daily post gets three twist comments from the app. The one with the most upvotes (at least one beyond the app's own, and no tie) becomes the next day's twist, and the splash says "Voted in by the community!". A moderator's own choice in the schedule form always wins.
+- **Hall of Fame** (button on the title screen): the last ten daily champions and the players who have won the most days. If champion flair is on, the day's winner gets the flair "Goose Slayer". The app needs moderator permission to set flair; if it lacks it, the flair is skipped and the error is logged.
+- **Holiday twists:** on New Year's Day, Valentine's Day, April Fools, July 4, Halloween and Christmas the day's twist is replaced by a themed one (New Year Rush, Love Honk, Goose Day, Fireworks Night, Spooky Honk, Duck-mas).
 ## Moderator tools
 
-- Subreddit menu **Open today's Duck Defense daily**: creates today's post, or opens it if it already exists.
+
+- Subreddit menu **Create Duck Defense example posts**: makes a Weekly post (the most recent weekly day), a Daily post (the most recent ordinary day) and a Challenge post, so new players and reviewers have something to open. Pressing it again does not duplicate them.- Subreddit menu **Open today's Duck Defense daily**: creates today's post, or opens it if it already exists.
 - Installing the app creates today's post and its score thread.
-- The 09:00 UTC scheduler creates each daily post with yesterday's recap and posts the stickied score thread with yesterday's champions.
+- The scheduler runs every hour and creates today's post once its hour (09:00 UTC by default) has come. It creates each daily post with yesterday's recap and posts the stickied score thread with yesterday's champions.
 
 ## Development
 
 Requires Node 24 (see `.nvmrc`).
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | Playtest live on Reddit (`devvit playtest`) |
-| `npm run build` | Build client and server |
-| `npm run test:types` | Type-check all projects |
-| `npm run lint` | ESLint |
-| `npm run deploy` | Type-check, lint, and upload a new version |
-| `npm run launch` | Deploy and publish for review |
-| `npm run login` | Log the CLI into Reddit |
+| Command              | What it does                                |
+| -------------------- | ------------------------------------------- |
+| `npm run dev`        | Playtest live on Reddit (`devvit playtest`) |
+| `npm run build`      | Build client and server                     |
+| `npm run test:types` | Type-check all projects                     |
+| `npm run lint`       | ESLint                                      |
+| `npm run deploy`     | Type-check, lint, and upload a new version  |
+| `npm run launch`     | Deploy and publish for review               |
+| `npm run login`      | Log the CLI into Reddit                     |
 
 ### Balance
 

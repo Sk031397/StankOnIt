@@ -38,21 +38,36 @@ journeys.post('/journey/start', async (c) => {
  */
 journeys.post('/journey/progress', async (c) => {
   const body: unknown = await c.req.json();
-  if (!isRecord(body) || !nonEmptyString(body.journeyId) || typeof body.progress !== 'number') {
-    return c.json({ error: 'journeyId and a numeric progress value are required.' }, 400);
+  if (
+    !isRecord(body) ||
+    !nonEmptyString(body.journeyId) ||
+    typeof body.progress !== 'number'
+  ) {
+    return c.json(
+      { error: 'journeyId and a numeric progress value are required.' },
+      400
+    );
   }
-  if (!Number.isFinite(body.progress) || body.progress < 0 || body.progress > 1) {
+  if (
+    !Number.isFinite(body.progress) ||
+    body.progress < 0 ||
+    body.progress > 1
+  ) {
     return c.json({ error: 'progress must be between 0 and 1.' }, 400);
   }
 
   // Forward only the fields the telemetry API understands. Optional labels
   // help describe this event but carry no guesses or personal information.
-  return c.json(await telemetry.journeyProgress({
-    journeyId: body.journeyId,
-    progress: body.progress,
-    ...(typeof body.action === 'string' ? { action: body.action } : {}),
-    ...(typeof body.actionDetails === 'string' ? { actionDetails: body.actionDetails } : {}),
-  }));
+  return c.json(
+    await telemetry.journeyProgress({
+      journeyId: body.journeyId,
+      progress: body.progress,
+      ...(typeof body.action === 'string' ? { action: body.action } : {}),
+      ...(typeof body.actionDetails === 'string'
+        ? { actionDetails: body.actionDetails }
+        : {}),
+    })
+  );
 });
 
 /**
@@ -66,11 +81,14 @@ journeys.post('/journey/interaction', async (c) => {
   if (!isRecord(body) || !nonEmptyString(body.action)) {
     return c.json({ error: 'A non-empty action is required.' }, 400);
   }
-  return c.json(await telemetry.journeyInteraction({
-    journeyId: nonEmptyString(body.journeyId) ? body.journeyId : '',
-    action: body.action,
-    actionDetails: typeof body.actionDetails === 'string' ? body.actionDetails : '',
-  }));
+  return c.json(
+    await telemetry.journeyInteraction({
+      journeyId: nonEmptyString(body.journeyId) ? body.journeyId : '',
+      action: body.action,
+      actionDetails:
+        typeof body.actionDetails === 'string' ? body.actionDetails : '',
+    })
+  );
 });
 
 /**
@@ -87,18 +105,30 @@ journeys.post('/journey/end', async (c) => {
   }
 
   const game = body.game;
-  if (game !== undefined && (!isRecord(game) || typeof game.win !== 'boolean' || typeof game.score !== 'number')) {
-    return c.json({ error: 'game must contain a boolean win and numeric score.' }, 400);
+  if (
+    game !== undefined &&
+    (!isRecord(game) ||
+      typeof game.win !== 'boolean' ||
+      typeof game.score !== 'number')
+  ) {
+    return c.json(
+      { error: 'game must contain a boolean win and numeric score.' },
+      400
+    );
   }
 
   // Build an allowlisted payload instead of forwarding the whole request body.
-  return c.json(await telemetry.endJourney({
-    journeyId: body.journeyId,
-    complete: typeof body.complete === 'boolean' ? body.complete : false,
-    ...(isRecord(game) && typeof game.win === 'boolean' && typeof game.score === 'number'
-      ? { game: { win: game.win, score: game.score } }
-      : {}),
-  }));
+  return c.json(
+    await telemetry.endJourney({
+      journeyId: body.journeyId,
+      complete: typeof body.complete === 'boolean' ? body.complete : false,
+      ...(isRecord(game) &&
+      typeof game.win === 'boolean' &&
+      typeof game.score === 'number'
+        ? { game: { win: game.win, score: game.score } }
+        : {}),
+    })
+  );
 });
 
 /**

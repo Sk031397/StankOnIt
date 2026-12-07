@@ -5,11 +5,11 @@
     "dir": "dist/client",
     "entrypoints": {
       "default": {
-        "height":"tall",
+        "height": "tall",
         "entry": "splash.html"
       },
-      "game":{
-        "entry":"game.html"
+      "game": {
+        "entry": "game.html"
       }
     }
   },
@@ -17,7 +17,7 @@
     "dir": "dist/server",
     "entry": "index.cjs"
   },
-  "permissions":{
+  "permissions": {
     "journeys": true,
     "redis": true,
     "reddit": {
@@ -41,20 +41,43 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/schedule"
+      },
+      {
+        "label": "Make Duck Defense yours",
+        "description": "Name the boss and lemonade stand, add a theme line, rename twists, switch on champion flair",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/customize"
+      },
+      {
+        "label": "Create Duck Defense example posts",
+        "description": "Make a Weekly, a Daily and a Challenge post to show what the game offers",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/examples"
+      },
+      {
+        "label": "Create a Duck Defense challenge",
+        "description": "Make a new post of the game on a world and twist you pick",
+        "location": "subreddit",
+        "forUserType": "user",
+        "endpoint": "/internal/menu/challenge"
       }
     ]
   },
   "forms": {
-    "scheduleDay": "/internal/forms/schedule"
+    "scheduleDay": "/internal/forms/schedule",
+    "createChallenge": "/internal/forms/challenge",
+    "customizeLook": "/internal/forms/customize"
   },
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install"
   },
-  "scheduler":{
-    "tasks":{
-      "daily-stank-post":{
-        "endpoint":"/internal/triggers/daily-post",
-        "cron":"0 9 * * *"
+  "scheduler": {
+    "tasks": {
+      "daily-stank-post": {
+        "endpoint": "/internal/triggers/daily-post",
+        "cron": "0 * * * *"
       }
     }
   },
