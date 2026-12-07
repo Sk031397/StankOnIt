@@ -36,12 +36,39 @@ export const px = (n: number) => (PORTRAIT ? Math.round(n * 1.25) : n) + 'px';
  * but only while canReload() says nothing would be lost (e.g. before a run has started).
  */
 export function relayoutOnRotate(canReload: () => boolean) {
+  // A post's web view can change size after load (inline -> expanded, resized window): re-measure and reload if the shape changed a lot
+  let timer = 0;
+  window.addEventListener('resize', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      const r = document.getElementById('game')?.getBoundingClientRect();
+      if (!r || !r.width || !r.height || !canReload()) return;
+      const was = vw / Math.max(1, vh), now = r.width / r.height;
+      if (Math.abs(now - was) / was > 0.12) window.location.reload();
+    }, 300);
+  });
   window.matchMedia('(orientation: portrait)').addEventListener('change', () => {
     const r = document.getElementById('game')?.getBoundingClientRect();
     const nowPortrait = (r?.height || window.innerHeight) > (r?.width || window.innerWidth);
     if (nowPortrait !== PORTRAIT && canReload()) window.location.reload();
   });
 }
+
+/**
+ * The last real user gesture. Reddit only lets a web view expand or collapse in response to one,
+ * and Phaser's own handlers don't hand us the DOM event, so we remember it here (capture phase, so it is set before they run).
+ */
+let gesture: MouseEvent | null = null;
+for (const type of ['pointerup', 'click'] as const) document.addEventListener(type, e => { if (e.isTrusted) gesture = e as MouseEvent; }, true);
+export const lastGesture = () => gesture;
+
+/** Which level the player picked in the splash's Levels menu, handed to the game page (which may open in a different web view). */
+const LEVEL_KEY = 'duck_pending_level';
+export const setPendingLevel = (id: string | null) => Store.set(LEVEL_KEY, id ? { id, at: Date.now() } : null);
+export const pendingLevel = (): string | null => {
+  const v = Store.get<{ id: string; at: number } | null>(LEVEL_KEY, null);
+  return v && Date.now() - v.at < 10 * 60_000 ? v.id : null;
+};
 
 /** Touch devices get "tap" wording and no hover-only hints. */
 export const TOUCH = window.matchMedia('(pointer: coarse)').matches;
@@ -100,6 +127,13 @@ export const SFX = {
   place() { this.tone(300, 0.18, 'triangle', 0.09, 350); },
   shoot() { this.tone(700, 0.06, 'square', 0.02, -400); },
   pop()   { this.tone(220, 0.12, 'sawtooth', 0.04, 220); },
+  /** Low two-note warning when a boss round starts. */
+  bossWarn() { this.tone(180, 0.35, 'sawtooth', 0.08, -90); setTimeout(() => this.tone(150, 0.45, 'sawtooth', 0.08, -80), 320); },
+  bossHit() { this.tone(120, 0.12, 'square', 0.06, -50); },
+  /** A soft tick for each waddle step, slightly different every time so a marching crowd doesn't sound mechanical. */
+  step() { this.tone(210 + Math.random() * 60, 0.045, 'triangle', 0.035, -40); },
+  /** Short upbeat jingle when a round is cleared (the final win has the longer one). */
+  roundClear() { [523, 659, 784].forEach((f, i) => setTimeout(() => this.tone(f, 0.16, 'triangle', 0.07), i * 110)); },
   lose()  { this.tone(300, 0.6, 'sawtooth', 0.06, -220); },
   win()   { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this.tone(f, 0.2, 'triangle', 0.08), i * 140)); },
 };
@@ -122,7 +156,7 @@ export const HOWTO =
   '1. Pick a duck, then tap the grass to place it.\n' +
   '2. Press Start to send the geese. Each pop earns 🪙.\n' +
   '3. Each goose that reaches the end costs a life (a boss costs 5).\n' +
-  '4. Tap a placed duck to upgrade it (up to Lv 3) or sell it.\n' +
+  '4. Tap a duck to upgrade it (Lv 3 max, heals it) or sell it. Geese peck ducks near the path, and a duck at 0 health is lost, no refund.\n' +
   `5. Survive ${ROUNDS} rounds. Reaching round ${UNLOCK_ROUND} unlocks a new level.\n\n` +
   'Runner geese are fast but fragile. Armored geese take half a point less from every hit, so Bread and Laser handle them best.\n\n' +
   'Play the daily on consecutive days for a 🔥 streak: it unlocks party hats, crowns and golden ducks.';

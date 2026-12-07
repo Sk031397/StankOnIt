@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { FONT, Store, inRect, type Rect } from './shared';
-import type { MapDef } from '../shared/maps';
+import type { MapDef, Pond } from '../shared/maps';
 import type { GooseKind } from '../shared/daily';
 
 /** What the minimap draws each frame, all in map pixels (island spans about -20..820 x -20..560). */
@@ -28,7 +28,7 @@ export class Minimap {
   private icon: Phaser.GameObjects.Text;
   private open: boolean;
 
-  constructor(scene: Phaser.Scene, private rect: Rect, private map: MapDef, private path: [number, number][]) {
+  constructor(scene: Phaser.Scene, private rect: Rect, private map: MapDef, private path: [number, number][], private pond: Pond) {
     this.open = Store.get<boolean>(PREF, true);
     this.bg = scene.add.rectangle(rect.x, rect.y, rect.w, rect.h, 0x1c130a, 0.72)
       .setOrigin(0).setStrokeStyle(3, 0xf2b632).setDepth(15).setInteractive({ useHandCursor: true });
@@ -46,6 +46,12 @@ export class Minimap {
   }
 
   contains(x: number, y: number) { return inRect(this.bounds, x, y); }
+
+  /** The next round has a new map: redraw the path and pond. */
+  setMap(path: [number, number][], pond: Pond) {
+    this.path = path; this.pond = pond;
+    if (this.open) this.drawBase();
+  }
 
   private layout() {
     const b = this.bounds;
@@ -71,8 +77,8 @@ export class Minimap {
     g.clear();
     const a = this.pt(ISLAND.x, ISLAND.y);
     g.fillStyle(t.grass, 1).fillRect(a.x, a.y, ISLAND.w * k, ISLAND.h * k);
-    const p = this.pt(this.map.pond.x, this.map.pond.y);
-    g.fillStyle(t.water, 1).fillEllipse(p.x, p.y, this.map.pond.rx * 2 * k, this.map.pond.ry * 2 * k);
+    const p = this.pt(this.pond.x, this.pond.y);
+    g.fillStyle(t.water, 1).fillEllipse(p.x, p.y, this.pond.rx * 2 * k, this.pond.ry * 2 * k);
     const line = (width: number, color: number) => {
       g.lineStyle(width, color, 1).beginPath();
       this.path.forEach(([x, y], i) => { const q = this.pt(x, y); if (i) g.lineTo(q.x, q.y); else g.moveTo(q.x, q.y); });

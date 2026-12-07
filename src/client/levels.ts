@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { W, H, PORTRAIT, FONT, MODAL, px, modal, woodButton, SFX } from './shared';
 import { MAPS, UNLOCK_ROUND, type MapDef } from '../shared/maps';
 import { bestRound, isUnlocked } from './progress';
+import { WORLD_RULES } from '../shared/daily';
 
 /**
  * Levels menu: every map with its best round, locked maps say what unlocks them.
@@ -27,7 +28,7 @@ export function showLevels(s: Phaser.Scene, todays: MapDef, onPlay: (map: MapDef
     }).setOrigin(0, 0.5);
     const prev = MAPS[i - 1];
     const sub = open
-      ? `${m.blurb}${best ? `  Best: round ${best}` : ''}`
+      ? `${m.blurb} Rule: ${WORLD_RULES[m.id]?.name ?? '-'}.${best ? `  Best: round ${best}` : ''}`
       : `🔒 Reach round ${UNLOCK_ROUND} on ${prev?.name ?? 'the previous level'} to unlock.`;
     const btnW = PORTRAIT ? 110 : 96;
     const info = s.add.text(tx, y + rowH * 0.16, sub, {

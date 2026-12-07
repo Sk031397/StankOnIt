@@ -1,7 +1,7 @@
 import { context, reddit, redis } from '@devvit/web/server';
-import { dailyChallenge, shortDate, todayKey } from '../../shared/daily';
+import { dailyChallenge, parseOverride, shortDate, todayKey, type DayOverride } from '../../shared/daily';
 import { decodeScore } from '../../shared/api';
-import { FIRST_GOAL, championLine, fmtNum, nextGoal, prevDay, scoreThreadText, type Yesterday } from '../../shared/community';
+import { FIRST_GOAL, bossHp, bossName, championLine, fmtNum, nextGoal, prevDay, scoreThreadText, type Yesterday } from '../../shared/community';
 import { keys } from './keys';
 
 type T1 = `t1_${string}`;
@@ -29,12 +29,17 @@ export const ensureScoreThread = async (postId: T3, text?: string): Promise<T1> 
   return comment.id;
 };
 
+/** A moderator's scheduled twist, map or note for date, if any. */
+export async function loadOverride(date: string): Promise<DayOverride | undefined> {
+  return parseOverride(await redis.hGetAll(keys.override(date)));
+}
+
 /** How yesterday's daily went: players, community total vs goal, and the top 3. Null if there was no post. */
 async function yesterdayRecap(date: string): Promise<Yesterday | null> {
   const y = prevDay(date);
   const postId = await redis.get(keys.dailyPost(y));
   if (!postId) return null;
-  const ch = dailyChallenge(y);
+  const ch = dailyChallenge(y, await loadOverride(y));
   const [players, comm, top] = await Promise.all([
     redis.zCard(keys.board(postId)),
     redis.hGetAll(keys.community(postId)),
@@ -56,9 +61,10 @@ export const createDailyPost = async (date = todayKey()) => {
   const existing = await redis.get(keys.dailyPost(date));
   if (existing) return { id: existing, created: false };
 
-  const ch = dailyChallenge(date);
+  const over = await loadOverride(date);
+  const ch = dailyChallenge(date, over);
   const yesterday = await yesterdayRecap(date);
-  const goal = nextGoal(yesterday?.geese ?? null);
+  const goal = bossHp(nextGoal(yesterday?.geese ?? null), ch.day);
   const sub = context.subredditName ?? 'this subreddit';
   const champ = yesterday?.champions[0];
   const recap = yesterday
@@ -67,9 +73,9 @@ export const createDailyPost = async (date = todayKey()) => {
     : '';
 
   const post = await reddit.submitCustomPost({
-    title: `Duck Defense Daily #${ch.day} (${shortDate(date)}): ${ch.twist.name} on ${ch.map.name}`,
-    postData: { date, goal, yesterday },
-    textFallback: { text: `Today's map: ${ch.map.name}. Today's twist: ${ch.twist.name}. ${ch.twist.desc}${recap}` },
+    title: `Duck Defense ${ch.weekly ? 'Weekly' : 'Daily'} #${ch.day} (${shortDate(date)}): ${ch.twist.name} on ${ch.map.name}${ch.weekly ? `, boss ${bossName(ch.day)}` : ''}`,
+    postData: { date, goal, yesterday, ...(over ? { override: over } : {}) },
+    textFallback: { text: `Today's map: ${ch.map.name}. Today's twist: ${ch.twist.name}. ${ch.twist.desc}${ch.note ? ` Mods say: ${ch.note}` : ''}${recap}` },
   });
   await Promise.all([redis.set(keys.dailyPost(date), post.id), redis.hSet(keys.community(post.id), { goal: String(goal) })]);
   try {

@@ -5,11 +5,13 @@ import { api } from './routes/api';
 import { menu } from './routes/menu';
 import { triggers } from './routes/triggers';
 import { journeys } from './routes/journeys';
+import { forms } from './routes/forms';
 const app = new Hono();
 const internal = new Hono();
 
 internal.route('/menu', menu);
 internal.route('/triggers', triggers);
+internal.route('/forms', forms);
 
 app.route('/api', api);
 app.route('/internal', internal);

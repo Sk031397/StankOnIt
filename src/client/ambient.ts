@@ -3,7 +3,7 @@ import { World, PROJECTILE_COLORS } from './world';
 
 /** Decorative life for the splash screen: geese march along the path and a few ducks shoot at them. */
 export class Ambient {
-  private geese: { m: THREE.Group; inner: THREE.Group; t: number; ph: number }[] = [];
+  private geese: { m: THREE.Group; kind: 'normal' | 'runner' | 'armored'; t: number }[] = [];
   private ducks: { m: THREE.Group; k: string; p: THREE.Vector3; cool: number }[] = [];
   private shots: { m: THREE.Object3D; g: THREE.Object3D; t: number }[] = [];
 
@@ -21,11 +21,11 @@ export class Ambient {
       const g = world.makeGoose(kind);
       g.group.scale.setScalar(kind === 'runner' ? 0.8 : kind === 'armored' ? 1.1 : 1);
       world.dyn.add(g.group);
-      this.geese.push({ m: g.group, inner: g.inner, t: -i * 0.045, ph: Math.random() * 6 });
+      this.geese.push({ m: g.group, kind, t: -i * 0.045 });
     }
   }
 
-  update(dt: number, time: number) {
+  update(dt: number, _time: number) {
     const w = this.world;
     this.geese.forEach(g => {
       g.t += (dt / 1000) * 1.3 / w.pathLen;
@@ -35,8 +35,7 @@ export class Ambient {
       if (!ok) return;
       const p = w.pointAt(g.t), tg = w.tangentAt(g.t);
       g.m.position.copy(p); g.m.rotation.y = Math.atan2(tg.x, tg.z);
-      g.inner.position.y = Math.abs(Math.sin(time / 120 + g.ph)) * 0.07;
-      g.inner.rotation.z = Math.sin(time / 120 + g.ph) * 0.08;
+      w.waddle(g.m, g.kind, g.t * w.pathLen);
     });
 
     this.ducks.forEach(d => {

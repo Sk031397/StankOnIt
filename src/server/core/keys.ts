@@ -7,5 +7,9 @@ export const keys = {
   shared: (postId: string, user: string) => `lb:shared:${postId}:${user}`,
   lastRun: (postId: string, user: string) => `lb:last:${postId}:${user}`,
   community: (postId: string) => `community:${postId}`,       // hash: geese, ducks, runs, goal
+  damage: (postId: string) => `boss:dmg:${postId}`,      // zset: username -> geese popped on that post (boss damage)
+  unlocks: (user: string) => `unlocks:${user}`,          // hash: cosmetic id -> '1' (earned from bosses)
+  loadout: (user: string) => `loadout:${user}`,          // hash: outfit, main
+  override: (date: string) => `daily:${date}:override`,   // hash: twist, map, note set by a moderator
   streak: (user: string) => `streak:${user}`,                  // hash: last, count, best
 };

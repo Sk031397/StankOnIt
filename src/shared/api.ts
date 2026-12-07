@@ -1,5 +1,5 @@
 import { ROUNDS } from './balance';
-import type { Community, Cosmetic, Yesterday } from './community';
+import type { Community, Cosmetic, Loadout, MainDuck, Yesterday } from './community';
 
 /** One leaderboard row. `won` means every round was survived. */
 export type ScoreEntry = {
@@ -30,7 +30,10 @@ export type StatusResponse = {
   community: Community;
   streak: StreakInfo | null;
   yesterday: Yesterday | null;
+  loadout: Loadout | null;          // null when logged out
 };
+
+export type LoadoutRequest = { outfit: Cosmetic; main: MainDuck };
 
 export type LeaderboardResponse = {
   type: 'leaderboard';
@@ -52,6 +55,8 @@ export type SubmitScoreResponse = {
   allTime: Standing;
   shared: boolean;                  // already commented on this post
   community: Community;             // after adding this run
+  loadout: Loadout;
+  bossUnlocks: Cosmetic[];          // outfits this run's boss defeat just unlocked
   streak: StreakInfo & {
     extended: boolean;              // this run started or extended the streak
     unlocked: { name: string; emoji: string } | null;   // reward unlocked by this run

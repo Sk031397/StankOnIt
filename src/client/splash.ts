@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import {
-  W, H, PORTRAIT, TOUCH, FONT, HOWTO, px, relayoutOnRotate, woodButton, soundButton, modal, SFX,
+  W, H, PORTRAIT, TOUCH, FONT, HOWTO, px, relayoutOnRotate, woodButton, soundButton, modal, SFX, lastGesture, setPendingLevel,
 } from './shared';
+import { requestExpandedMode } from '@devvit/web/client';
 import { World } from './world';
 import { Ambient } from './ambient';
 import { dailyForPost } from './daily';
@@ -9,7 +10,8 @@ import { showLeaderboard } from './leaderboard';
 import { showLevels } from './levels';
 import { journey } from './telemetry';
 import type { MapDef } from '../shared/maps';
-import { fetchStatus, cachedCosmetic } from './status';
+import { fetchStatus, cachedLook } from './status';
+import { showLocker } from './locker';
 import { championLine, fmtNum } from '../shared/community';
 import type { StatusResponse } from '../shared/api';
 
@@ -17,7 +19,7 @@ import type { StatusResponse } from '../shared/api';
 const DAILY = dailyForPost();
 const world = new World(document.getElementById('game')!, DAILY.map);
 world.cinematic({ spin: 0.07, r: 19, ph: 1.12, ly: 0.5, snap: true });
-world.setCosmetic(cachedCosmetic());                 // parade ducks wear the streak reward too
+world.setLoadout(cachedLook());                 // parade ducks wear the streak reward too
 const ambient = new Ambient(world);
 const STATUS = fetchStatus();
 relayoutOnRotate(() => true);
@@ -49,10 +51,10 @@ class SplashScene extends Phaser.Scene {
     // today's challenge
     const ch = DAILY;
     const banner = this.add.rectangle(W / 2, L.banner, Math.min(580, W - 30), L.bannerH, 0x2c1a0b, 0.82).setStrokeStyle(4, 0xf2b632);
-    const bt = this.add.text(W / 2, L.banner - L.bannerH / 2 + 22, `DAILY #${ch.day} · ${ch.map.name.toUpperCase()} · ${ch.twist.name.toUpperCase()}`, {
+    const bt = this.add.text(W / 2, L.banner - L.bannerH / 2 + 22, `${ch.weekly ? 'WEEKLY' : 'DAILY'} #${ch.day} · ${ch.map.name.toUpperCase()} · ${ch.twist.name.toUpperCase()}`, {
       fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffd34d',
     }).setOrigin(0.5);
-    const bd = this.add.text(W / 2, L.banner + (PORTRAIT ? 20 : 14), `${ch.twist.desc} Boss goose every ${ch.rules.bossEvery} rounds.`, {
+    const bd = this.add.text(W / 2, L.banner + (PORTRAIT ? 20 : 14), ch.note ? `${ch.twist.desc} Mods say: ${ch.note}` : `${ch.twist.desc} World rule: ${ch.worldRule.name}.`, {
       fontFamily: FONT, fontSize: px(16), color: '#fff3d6', align: 'center', wordWrap: { width: Math.min(550, W - 60) },
     }).setOrigin(0.5);
 
@@ -71,9 +73,17 @@ class SplashScene extends Phaser.Scene {
       SFX.click(); journey.action('leaderboard_opened', 'splash'); showLeaderboard(this);
     });
     const snd = soundButton(this, W - 40, 40);
+    const locker = woodButton(this, 74, 40, 120, 44, 'Locker', () => {
+      SFX.click(); journey.action('locker_opened');
+      void STATUS.then(st => { if (this.scene.isActive()) showLocker(this, world, st?.loadout ?? null, cachedLook(), st === null); });
+    });
 
-    this.ui = this.add.container(0, 0, [sign, l1, l2, hero, banner, bt, bd, play, how, levels, board, snd]);
-    void STATUS.then(st => { if (st && this.scene.isActive()) this.communityPanel(st, L.banner + L.bannerH / 2 + (PORTRAIT ? 96 : 54)); });
+    this.ui = this.add.container(0, 0, [sign, l1, l2, hero, banner, bt, bd, play, how, levels, board, snd, locker]);
+    const panelY = L.banner + L.bannerH / 2 + (PORTRAIT ? 96 : 54);
+    void STATUS.then(st => {
+      if (!this.scene.isActive()) return;
+      if (st) this.communityPanel(st, panelY); else this.offlinePanel(panelY);
+    });
     this.hint = this.add.text(W / 2, H - 18, TOUCH ? '' : 'Move your mouse to look around', {
       fontFamily: FONT, fontSize: '15px', color: '#fff', stroke: '#1d3d14', strokeThickness: 4,
     }).setOrigin(0.5);
@@ -98,7 +108,8 @@ class SplashScene extends Phaser.Scene {
         fontFamily: FONT, fontSize: px(size), color, fontStyle: bold ? 'bold' : 'normal', align: 'center', wordWrap: { width: w - 30 },
       }).setOrigin(0.5, 0);
     const met = c.geese >= c.goal;
-    const goal = line(top + 8, `${sub} today: ${fmtNum(c.geese)} / ${fmtNum(c.goal)} geese popped${met ? ' 🎉' : ''}  ·  ${fmtNum(c.ducks)} ducks deployed`, 15, '#d6f5c4', true);
+    const bossLine = met ? `${c.bossName} is defeated${c.slayer ? `  -  final blow by u/${c.slayer}` : ''}!` : `${c.weekly ? 'WEEKLY BOSS ' : 'Boss '}${c.bossName}: ${fmtNum(Math.max(0, c.goal - c.geese))} / ${fmtNum(c.goal)} HP left`;
+    const goal = line(top + 8, `${bossLine}  -  ${sub} has popped ${fmtNum(c.geese)} geese`, 15, '#d6f5c4', true);
     const barW = w - 40, barY = goal.y + goal.height + 6;
     const track = this.add.rectangle(W / 2 - barW / 2, barY, barW, 10, 0x000000, 0.5).setOrigin(0, 0);
     const fill = this.add.rectangle(W / 2 - barW / 2, barY, 1, 10, met ? 0xffd34d : 0x8fd16a).setOrigin(0, 0);
@@ -120,17 +131,51 @@ class SplashScene extends Phaser.Scene {
     this.tweens.add({ targets: parts, alpha: 1, duration: 600 });
   }
 
+  /** Shown when the server did not answer: the boss, streaks and leaderboard are unavailable, but the game still plays. */
+  private offlinePanel(y: number) {
+    const w = Math.min(580, W - 30), h = PORTRAIT ? 120 : 76;
+    const panel = this.add.rectangle(W / 2, y, w, h, 0x2c1a0b, 0.82).setStrokeStyle(3, 0x9c8c74);
+    const text = this.add.text(W / 2, y, "Can't reach Reddit right now, so the community boss, streaks and leaderboard are unavailable. You can still play, and your run will be saved on this device.", {
+      fontFamily: FONT, fontSize: px(14), color: '#fff3d6', align: 'center', wordWrap: { width: w - 30 },
+    }).setOrigin(0.5);
+    const parts = [panel, text];
+    parts.forEach(p => p.setAlpha(0));
+    this.ui.add(parts);
+    this.tweens.add({ targets: parts, alpha: 1, duration: 600 });
+  }
+
+  /**
+   * Start a run. On Reddit the game opens in expanded mode, which takes over the whole screen
+   * (the inline post is a small box inside the feed that scrolls). Expanding needs the player's
+   * own tap, so it happens right here in the press handler. Outside Reddit, or on a keypress,
+   * it falls back to loading the game page in place.
+   */
   private play(level?: MapDef) {
     if (this.going) return;
     this.going = true;
     journey.start();                                                 // explicit Play press, not page load
+    setPendingLevel(level?.id ?? null);                              // the game page reads this (the expanded view has no query string)
     SFX.tone(300, 0.5, 'triangle', 0.07, 600);
     world.cinematic({ spin: 0.5, r: 9, ph: 0.8, ly: 0.2 });          // swoop toward the island
     this.tweens.add({ targets: [this.ui, this.hint], alpha: 0, duration: 500 });
+
+    const gesture = lastGesture();
+    let expanded = false;
+    if (gesture) {
+      try { requestExpandedMode(gesture, 'game'); expanded = true; } catch (error) { console.debug('Expanded mode unavailable, loading inline', error); }
+    }
+    if (expanded) {
+      // the splash stays behind the full-screen game; bring it back for when the player returns
+      this.time.delayedCall(1500, () => {
+        this.going = false;
+        world.cinematic({ spin: 0.07, r: 19, ph: 1.12, ly: 0.5 });
+        this.tweens.add({ targets: [this.ui, this.hint], alpha: 1, duration: 500 });
+      });
+      return;
+    }
     const url = level ? `game.html?level=${encodeURIComponent(level.id)}` : 'game.html';
     this.time.delayedCall(1700, () => { window.location.href = url; });
   }
-
   override update(time: number, dt: number) {
     ambient.update(dt, time);
     world.render(dt, time);

@@ -1,7 +1,11 @@
 /* Sky blue, matching the 3D scene, so any uncovered edge (notch, home bar) blends in */
 html, body {
+  position: fixed;                /* the page itself never scrolls or rubber-bands */
+  inset: 0;
+  width: 100%;
   height: 100%;
   margin: 0;
+  overscroll-behavior: none;
   background: #9fd8ff;
   font-family: "Trebuchet MS", system-ui, sans-serif;
   overflow: hidden;

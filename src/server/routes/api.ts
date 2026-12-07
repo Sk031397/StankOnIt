@@ -3,12 +3,12 @@ import { context, redis, reddit } from '@devvit/web/server';
 import {
   MAX_ROUND, decodeScore, encodeScore,
   type ErrorResponse, type LeaderboardResponse, type ScoreEntry, type ShareResponse, type Standing,
-  type StatusResponse, type StreakInfo, type SubmitScoreRequest, type SubmitScoreResponse,
+  type LoadoutRequest, type StatusResponse, type StreakInfo, type SubmitScoreRequest, type SubmitScoreResponse,
 } from '../../shared/api';
-import { dailyChallenge, isDateKey, maxKills, todayKey } from '../../shared/daily';
+import { dailyChallenge, isDateKey, maxKills, parseOverride, todayKey } from '../../shared/daily';
 import {
-  FIRST_GOAL, activeStreak, nextReward, nextStreak, rewardFor,
-  type Community, type Streak, type Yesterday,
+  FIRST_GOAL, STREAK_REWARDS, activeStreak, bossName, isCosmetic, isMainDuck, nextReward, nextStreak, rewardFor,
+  type Community, type Cosmetic, type Loadout, type Streak, type Yesterday,
 } from '../../shared/community';
 import { ensureScoreThread } from '../core/post';
 import { keys } from '../core/keys';
@@ -22,7 +22,7 @@ const MIN_RUN_MS = 20_000;          // a real 10-round run takes minutes; blocks
 /** This post's challenge. Daily posts store their date in postData; anything else uses today. */
 function challenge() {
   const date = context.postData?.date;
-  return dailyChallenge(isDateKey(date) ? date : todayKey());
+  return dailyChallenge(isDateKey(date) ? date : todayKey(), parseOverride(context.postData?.override));
 }
 
 const err = (message: string): ErrorResponse => ({ status: 'error', message });
@@ -43,13 +43,53 @@ function streakInfo(s: Streak | null): StreakInfo {
 
 /* ----- community goal ----- */
 async function community(postId: string): Promise<Community> {
-  const [h, players] = await Promise.all([redis.hGetAll(keys.community(postId)), redis.zCard(keys.board(postId))]);
-  const fromPost = Number(context.postData?.goal ?? 0);
+  const [h, players, dmg] = await Promise.all([
+    redis.hGetAll(keys.community(postId)), redis.zCard(keys.board(postId)),
+    redis.zRange(keys.damage(postId), 0, 2, { by: 'rank', reverse: true }),
+  ]);
+  const fromPost = Number(context.postData?.goal ?? 0), ch = challenge();
   return {
+    bossName: bossName(ch.day), weekly: ch.weekly, slayer: h.slayer ?? null,
+    topDamage: dmg.map(r => ({ username: r.member, damage: r.score })),
     geese: Number(h.geese ?? 0), ducks: Number(h.ducks ?? 0), runs: Number(h.runs ?? 0), players,
     goal: Number(h.goal ?? 0) || fromPost || FIRST_GOAL,
     subreddit: context.subredditName ?? '',
   };
+}
+
+/** Credit this run's geese as boss damage, and remember who landed the final blow. */
+async function recordBossHit(postId: string, user: string, kills: number, total: number) {
+  if (kills > 0) await redis.zIncrBy(keys.damage(postId), user, kills);
+  const goal = Number((await redis.hGet(keys.community(postId), 'goal')) ?? 0) || Number(context.postData?.goal ?? 0) || FIRST_GOAL;
+  if (total >= goal && total - kills < goal) await redis.hSet(keys.community(postId), { slayer: user });
+}
+
+/* ----- outfits: streak rewards, boss rewards, and what the player chose to wear ----- */
+
+/**
+ * Boss rewards are granted lazily: once this post's boss is down, anyone with damage on it
+ * gets the Snoo duck (and the halo on a Weekly post) the next time the server sees them.
+ * Returns the outfits granted just now.
+ */
+async function grantBossRewards(postId: string, user: string): Promise<Cosmetic[]> {
+  const [h, dmg] = await Promise.all([redis.hGetAll(keys.community(postId)), redis.zScore(keys.damage(postId), user)]);
+  const goal = Number(h.goal ?? 0) || Number(context.postData?.goal ?? 0) || FIRST_GOAL;
+  if (Number(h.geese ?? 0) < goal || !dmg) return [];
+  const earned: Cosmetic[] = challenge().weekly ? ['snoo', 'halo'] : ['snoo'];
+  const owned = await redis.hGetAll(keys.unlocks(user));
+  const fresh = earned.filter(id => !owned[id]);
+  if (fresh.length) await redis.hSet(keys.unlocks(user), Object.fromEntries(fresh.map(id => [id, '1'])));
+  return fresh;
+}
+
+async function getLoadout(user: string, streak: Streak | null): Promise<Loadout> {
+  const [owned, saved] = await Promise.all([redis.hGetAll(keys.unlocks(user)), redis.hGetAll(keys.loadout(user))]);
+  const fromStreak = STREAK_REWARDS.filter(r => (streak?.best ?? 0) >= r.days).map(r => r.id);
+  const unlocked = [...new Set<Cosmetic>(['none', ...fromStreak, ...Object.keys(owned).filter(isCosmetic)])];
+  // players who never chose keep the old behaviour: best streak reward on every duck
+  const best = rewardFor(streak?.best ?? 0)?.id ?? 'none';
+  const outfit = isCosmetic(saved.outfit) && unlocked.includes(saved.outfit) ? saved.outfit : best;
+  return { unlocked, outfit, main: isMainDuck(saved.main) ? saved.main : 'all' };
 }
 
 /* ----- leaderboards ----- */
@@ -92,12 +132,14 @@ api.get('/status', async (c) => {
   if (!postId) return c.json(err('postId is required'), 400);
   try {
     const username = (await reddit.getCurrentUsername()) ?? null;
+    if (username) await grantBossRewards(postId, username).catch(e => console.error('Boss reward error:', e));
     const [comm, streak] = await Promise.all([community(postId), username ? getStreak(username) : null]);
     const y = context.postData?.yesterday;
     return c.json<StatusResponse>({
       type: 'status', username, community: comm,
       streak: username ? streakInfo(streak) : null,
       yesterday: y && typeof y === 'object' ? (y as unknown as Yesterday) : null,
+      loadout: username ? await getLoadout(username, streak) : null,
     });
   } catch (error) {
     console.error(`Status error for post ${postId}:`, error);
@@ -143,7 +185,7 @@ api.post('/score', async (c) => {
     const [newDailyBest, newAllTimeBest, prevStreak] = await Promise.all([
       keepBest(keys.board(postId), username, score), keepBest(keys.allTime, username, score), getStreak(username),
       // every run counts toward the community goal, not just personal bests
-      redis.hIncrBy(keys.community(postId), 'geese', run.kills),
+      redis.hIncrBy(keys.community(postId), 'geese', run.kills).then(total => recordBossHit(postId, username, run.kills, total)),
       redis.hIncrBy(keys.community(postId), 'ducks', run.ducks),
       redis.hIncrBy(keys.community(postId), 'runs', 1),
     ]);
@@ -153,13 +195,14 @@ api.post('/score', async (c) => {
     if (updated) await redis.hSet(keys.streak(username), { last: updated.last, count: String(updated.count), best: String(updated.best) });
     const before = rewardFor(prevStreak?.best ?? 0), after = rewardFor(updated?.best ?? prevStreak?.best ?? 0);
 
-    const [daily, allTime, shared, comm] = await Promise.all([
+    const bossUnlocks = await grantBossRewards(postId, username).catch((e): Cosmetic[] => { console.error('Boss reward error:', e); return []; });
+    const [daily, allTime, shared, comm, loadout] = await Promise.all([
       standing(keys.board(postId), username), standing(keys.allTime, username),
-      redis.get(keys.shared(postId, username)), community(postId),
+      redis.get(keys.shared(postId, username)), community(postId), getLoadout(username, updated ?? prevStreak),
     ]);
     return c.json<SubmitScoreResponse>({
       type: 'score', username, newDailyBest, newAllTimeBest,
-      daily: daily!, allTime: allTime!, shared: !!shared, community: comm,
+      daily: daily!, allTime: allTime!, shared: !!shared, community: comm, loadout, bossUnlocks,
       streak: {
         ...streakInfo(updated ?? prevStreak), extended: !!updated,
         unlocked: after && after.id !== before?.id ? { name: after.name, emoji: after.emoji } : null,
@@ -167,6 +210,7 @@ api.post('/score', async (c) => {
     });
   } catch (error) {
     console.error(`Score error for post ${postId}:`, error);
+    await redis.del(keys.lastRun(postId, username)).catch(() => undefined);   // a failed save must not block the retry
     return c.json(err('Could not save your score'), 500);
   }
 });
@@ -191,7 +235,7 @@ api.post('/share', async (c) => {
     const result = me.won
       ? `I survived all ${MAX_ROUND} rounds with ${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left and popped ${me.kills} geese!`
       : `I held the pond until round ${me.round} and popped ${me.kills} geese.`;
-    const text = `🦆 **Duck Defense Daily #${ch.day}: ${ch.twist.name} on ${ch.map.name}**\n\n` +
+    const text = `🦆 **Duck Defense ${ch.weekly ? 'Weekly' : 'Daily'} #${ch.day}: ${ch.twist.name} on ${ch.map.name}**\n\n` +
       `${result} That's #${me.rank} on today's leaderboard. Can you beat it?`;
 
     const thread = await ensureScoreThread(postId);
@@ -201,5 +245,22 @@ api.post('/share', async (c) => {
   } catch (error) {
     console.error(`Share error for post ${postId}:`, error);
     return c.json(err('Could not post your comment'), 500);
+  }
+});
+
+/** Save the outfit and main duck. Only outfits the player has unlocked are accepted. */
+api.post('/loadout', async (c) => {
+  const username = await reddit.getCurrentUsername();
+  if (!username) return c.json(err('Log in to Reddit to save your look'), 401);
+  const body = (await c.req.json().catch(() => null)) as Partial<LoadoutRequest> | null;
+  if (!body || !isCosmetic(body.outfit) || !isMainDuck(body.main)) return c.json(err('Invalid loadout'), 400);
+  try {
+    const current = await getLoadout(username, await getStreak(username));
+    if (!current.unlocked.includes(body.outfit)) return c.json(err('That outfit is still locked'), 403);
+    await redis.hSet(keys.loadout(username), { outfit: body.outfit, main: body.main });
+    return c.json<Loadout>({ ...current, outfit: body.outfit, main: body.main });
+  } catch (error) {
+    console.error('Loadout error:', error);
+    return c.json(err('Could not save your look'), 500);
   }
 });

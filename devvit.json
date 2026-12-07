@@ -34,8 +34,18 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
+      },
+      {
+        "label": "Schedule a Duck Defense day",
+        "description": "Choose the twist, map and message for an upcoming daily",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/schedule"
       }
     ]
+  },
+  "forms": {
+    "scheduleDay": "/internal/forms/schedule"
   },
   "triggers": {
     "onAppInstall": "/internal/triggers/on-app-install"

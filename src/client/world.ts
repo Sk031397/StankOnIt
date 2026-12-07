@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { W, H, type Rect } from './shared';
-import type { MapDef, Theme } from '../shared/maps';
-import type { Cosmetic } from '../shared/community';
+import type { Layout, MapDef, Theme } from '../shared/maps';
+import type { Cosmetic, MainDuck } from '../shared/community';
+import { POWER, type PowerUp } from '../shared/balance';
 
 const S = 40; // 40 map pixels = 1 world unit
 export const PROJECTILE_COLORS: Record<string, number> = {
@@ -33,9 +34,12 @@ export class World {
   private renderer: THREE.WebGLRenderer;
   private cam = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 100);
   private host: HTMLElement;
-  private curve: THREE.CatmullRomCurve3;
-  private pathPts: THREE.Vector3[];
-  readonly pathLen: number;
+  private curve!: THREE.CatmullRomCurve3;
+  private pathPts: THREE.Vector3[] = [];
+  pathLen = 0;
+  private layout!: Layout;                        // this round's map
+  private layoutIndex = 0;
+  private stage = new THREE.Group();             // everything that belongs to the current round's map (rebuilt by setLayout)
   private ring: THREE.Mesh;
   private anims: ((dt: number, t: number) => void)[] = [];   // per-frame scenery motion (lilies, clouds, snow...)
   private ray = new THREE.Raycaster();
@@ -63,10 +67,44 @@ export class World {
     Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 10, bottom: -10 });
     sc.add(sun, this.dyn);
 
-    // island + path
+    sc.add(this.stage);
+
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.97, 1, 64),
+      new THREE.MeshBasicMaterial({ color: 0x66ff66, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
+    this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.12; this.ring.visible = false;
+    sc.add(this.ring);
+    this.setLayout(0);
+
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+  }
+
+  /** How many round maps this world has, and which one is showing. */
+  get layoutCount() { return this.map.layouts.length; }
+  get layoutNow() { return this.layoutIndex; }
+  get pond() { return this.layout.pond; }
+
+  /**
+   * Rebuild the island for another round's map: ground, road, pond, trees, decoration and the
+   * lemonade stand. The sky, lights, camera and the ducks and geese in `dyn` stay as they are.
+   */
+  setLayout(index: number) {
+    const T = this.map.theme, layouts = this.map.layouts;
+    this.layoutIndex = Math.max(0, Math.min(layouts.length - 1, index));
+    this.layout = layouts[this.layoutIndex]!;
+    this.stage.traverse(o => {                                  // free the old map's GPU memory
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach(x => x.dispose());
+    });
+    this.stage.clear();
+    this.anims = [];
+    const sc = this.stage;
+
     sc.add(mk(new THREE.BoxGeometry(21, 1.2, 14.5), M(T.cliff), 0, -0.7, 0));
     sc.add(mk(new THREE.BoxGeometry(21, 0.2, 14.5), M(T.grass), 0, -0.1, 0));
-    this.curve = new THREE.CatmullRomCurve3(map.path.map(p => w2(p[0], p[1])));
+    this.curve = new THREE.CatmullRomCurve3(this.layout.path.map(p => w2(p[0], p[1])));
     this.pathPts = this.curve.getPoints(240);
     this.pathLen = this.curve.getLength();
     const edge = mk(new THREE.TubeGeometry(this.curve, 200, 0.72, 8), M(T.edge), 0, 0.02, 0);
@@ -76,18 +114,10 @@ export class World {
     sc.add(edge, road);
 
     this.buildScenery(T);
-
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(0.97, 1, 64),
-      new THREE.MeshBasicMaterial({ color: 0x66ff66, transparent: true, opacity: 0.8, side: THREE.DoubleSide }));
-    this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.12; this.ring.visible = false;
-    sc.add(this.ring);
-
-    window.addEventListener('resize', () => this.resize());
-    this.resize();
+    this.buildStand();
   }
-
   private buildScenery(T: Theme) {
-    const sc = this.scene, m = this.map;
+    const sc = this.stage, m = this.layout;
     const pc = w2(m.pond.x, m.pond.y), prx = m.pond.rx / S, pry = m.pond.ry / S;
 
     // pond (frozen in winter) with a rock ring
@@ -132,7 +162,7 @@ export class World {
 
   /** Tree builder for the map's style: pines, snowy pines or cacti. */
   private treeMaker(T: Theme) {
-    const sc = this.scene;
+    const sc = this.stage;
     return (x: number, z: number, s: number) => {
       const g = new THREE.Group(); g.position.set(x, 0, z); g.scale.setScalar(s);
       if (T.tree === 'cactus') {
@@ -155,8 +185,8 @@ export class World {
     };
   }
 
-  private decor(kind: MapDef['decor'][number]['kind'], at: [number, number] | undefined, T: Theme) {
-    const sc = this.scene;
+  private decor(kind: Layout['decor'][number]['kind'], at: [number, number] | undefined, T: Theme) {
+    const sc = this.stage;
     if (kind === 'picnic' && at) {
       const cv = document.createElement('canvas'); cv.width = cv.height = 64;
       const cx = cv.getContext('2d')!;
@@ -184,7 +214,7 @@ export class World {
     }
     if (kind === 'palms') {
       // a ring of palms around the oasis
-      const pc = w2(this.map.pond.x, this.map.pond.y), prx = this.map.pond.rx / S, pry = this.map.pond.ry / S;
+      const pc = w2(this.layout.pond.x, this.layout.pond.y), prx = this.layout.pond.rx / S, pry = this.layout.pond.ry / S;
       [0.5, 2.2, 3.6, 5.2].forEach((a, i) => {
         const g = new THREE.Group();
         g.position.set(pc.x + Math.cos(a) * (prx + 0.75), 0, pc.z + Math.sin(a) * (pry + 0.75));
@@ -222,7 +252,7 @@ export class World {
     const pts = new THREE.Points(geo, new THREE.PointsMaterial({
       color: 0xffffff, size: 0.12, map: glowTexture(), transparent: true, opacity: 0.95, depthWrite: false,
     }));
-    this.scene.add(pts);
+    this.stage.add(pts);
     this.anims.push((dt, t) => {
       for (let i = 0; i < n; i++) {
         let y = pos[i * 3 + 1]! - (dt / 1000) * (0.6 + (i % 5) * 0.08);
@@ -241,9 +271,9 @@ export class World {
       pos[i * 3] = r * Math.sin(ph) * Math.cos(th); pos[i * 3 + 1] = r * Math.cos(ph) + 2; pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
     }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.scene.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, fog: false, transparent: true, opacity: 0.85 })));
+    this.stage.add(new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, fog: false, transparent: true, opacity: 0.85 })));
     const moon = new THREE.Mesh(new THREE.SphereGeometry(2.2, 24, 16), new THREE.MeshBasicMaterial({ color: 0xf3f0d8, fog: false }));
-    moon.position.set(-22, 26, -30); this.scene.add(moon);
+    moon.position.set(-22, 26, -30); this.stage.add(moon);
   }
 
   private fireflies() {
@@ -252,7 +282,7 @@ export class World {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: 0xd9ff7a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       s.scale.setScalar(0.22);
       const home = new THREE.Vector3((Math.random() - 0.5) * 19, 0.4 + Math.random() * 1.4, (Math.random() - 0.5) * 13);
-      s.position.copy(home); this.scene.add(s);
+      s.position.copy(home); this.stage.add(s);
       return { s, home, ph: Math.random() * 10 };
     });
     this.anims.push((_dt, t) => flies.forEach(f => {
@@ -271,7 +301,7 @@ export class World {
     for (let i = 0; i < 40 && out.length < n; i++) {
       const t = 0.12 + ((i * 0.37) % 0.76), p = this.curve.getPointAt(t), tg = this.curve.getTangentAt(t);
       const v = p.clone().add(new THREE.Vector3(-tg.z, 0, tg.x).normalize().multiplyScalar((i % 2 ? 1 : -1) * 1.8));
-      const mx = v.x * S + 400, my = v.z * S + 270, pd = this.map.pond;
+      const mx = v.x * S + 400, my = v.z * S + 270, pd = this.layout.pond;
       const inPond = ((mx - pd.x) / (pd.rx + 30)) ** 2 + ((my - pd.y) / (pd.ry + 30)) ** 2 < 1;
       if (mx < 30 || mx > 770 || my < 30 || my > 510 || inPond || this.nearPath(mx, my, 50)) continue;
       if (out.some(o => o.distanceTo(v) < 2.5)) continue;
@@ -283,31 +313,34 @@ export class World {
   /* ----- characters ----- */
   private ducks = new Set<THREE.Group>();
   private cosmetic: Cosmetic = 'none';
+  private mainDuck: MainDuck = 'all';
 
-  /** Streak reward look for every duck, including ones already on the island. */
-  setCosmetic(c: Cosmetic) {
-    this.cosmetic = c;
+  /** The player's outfit, worn by their main duck type (or every duck), including ducks already on the island. */
+  setLoadout(l: { outfit: Cosmetic; main: MainDuck }) {
+    this.cosmetic = l.outfit; this.mainDuck = l.main;
     this.ducks.forEach(d => this.dress(d));
   }
 
-  /** Party hat, crown or golden body, per the player's best daily streak. */
+  /** Party hat, crown, halo, Snoo antenna or golden body, on the ducks that wear the player's outfit. */
   private dress(g: THREE.Group) {
     const old = g.getObjectByName('cosmetic');
     if (old) g.remove(old);
+    const wears = this.mainDuck === 'all' || g.userData.kind === this.mainDuck;
+    const outfit: Cosmetic = wears ? this.cosmetic : 'none';
+    const gold = outfit === 'gold', snoo = outfit === 'snoo';
     const body = g.userData.body as THREE.Mesh[] | undefined;
-    const gold = this.cosmetic === 'gold';
     body?.forEach(m => {
       const mat = m.material as THREE.MeshStandardMaterial;
       g.userData.baseColor ??= mat.color.getHex();
-      mat.color.setHex(gold ? 0xffc93c : g.userData.baseColor);
+      mat.color.setHex(gold ? 0xffc93c : snoo ? 0xffffff : g.userData.baseColor);
       mat.metalness = gold ? 0.75 : 0; mat.roughness = gold ? 0.3 : 0.8;
     });
     if (g.userData.kind === 'bread') return;
-    if (this.cosmetic === 'party' || this.cosmetic === 'gold') {
+    if (outfit === 'party' || gold) {
       const hat = mk(new THREE.ConeGeometry(0.13, 0.32, 14), M(gold ? 0xffffff : 0xff5fa2), 0, 1.16, 0.26);
       hat.add(mk(new THREE.SphereGeometry(0.05, 8, 6), M(0xffe14d), 0, 0.17, 0));
       hat.name = 'cosmetic'; g.add(hat);
-    } else if (this.cosmetic === 'crown') {
+    } else if (outfit === 'crown') {
       const crown = new THREE.Group(); crown.name = 'cosmetic'; crown.position.set(0, 1.04, 0.28);
       const goldMat = M(0xffc93c, { metalness: 0.8, roughness: 0.25 });
       crown.add(mk(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 16, 1, true), goldMat, 0, 0, 0));
@@ -316,9 +349,19 @@ export class World {
         crown.add(mk(new THREE.ConeGeometry(0.035, 0.1, 6), goldMat, Math.cos(a) * 0.13, 0.08, Math.sin(a) * 0.13));
       }
       g.add(crown);
+    } else if (snoo) {
+      // Reddit's Snoo: white body, orange antenna ball and orange eyes
+      const s = new THREE.Group(); s.name = 'cosmetic'; s.position.set(0, 1.02, 0.28);
+      const orange = M(0xff4500);
+      s.add(mk(new THREE.CylinderGeometry(0.015, 0.015, 0.2, 6), M(0xdddddd), 0, 0.1, 0));
+      s.add(mk(new THREE.SphereGeometry(0.06, 10, 8), orange, 0.04, 0.22, 0));
+      [-0.09, 0.09].forEach(x => s.add(mk(new THREE.SphereGeometry(0.045, 8, 6), orange, x, -0.14, 0.17)));
+      g.add(s);
+    } else if (outfit === 'halo') {
+      const halo = mk(new THREE.TorusGeometry(0.16, 0.025, 8, 24), M(0xffe14d, { metalness: 0.6, roughness: 0.3 }), 0, 1.2, 0.28);
+      halo.rotation.x = Math.PI / 2; halo.name = 'cosmetic'; g.add(halo);
     }
   }
-
   makeDuck(k: string) {
     const g = new THREE.Group(), c = k === 'frost' ? 0xbfe8ff : 0xffd23c;
     const body = mk(new THREE.SphereGeometry(0.38, 16, 12), M(c), 0, 0.4, 0);
@@ -359,11 +402,206 @@ export class World {
     if (kind === 'runner') {
       [-0.16, 0.16].forEach(x => inner.add(mk(new THREE.BoxGeometry(0.04, 0.04, 0.28), M(0xffffff), x, 0.52, -0.42)));  // speed streaks
     }
+    // webbed orange feet, outside inner so they stay planted on the ground while the body rocks
+    const feet = [-0.14, 0.14].map(x => {
+      const f = mk(new THREE.BoxGeometry(0.14, 0.04, 0.22), M(0xff8a1f), x, 0.04, 0.04);
+      g.add(f); return f;
+    });
+    g.userData.inner = inner; g.userData.feet = feet;
     const bg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x222222 }));
     bg.scale.set(0.7, 0.09, 1); bg.position.y = 1.55; g.add(bg);
     const fg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe84040 }));
     fg.scale.set(0.66, 0.06, 1); fg.position.y = 1.55; g.add(fg);
     return { group: g, inner, bar: fg };
+  }
+
+  /**
+   * Waddle a goose along its path. `dist` is how far it has walked (world units), so the steps
+   * match its speed: a slow armored goose plods, a runner scurries. The body rocks onto the
+   * planted foot, twists a little, dips between steps, and the feet swing in turn.
+   */
+  waddle(goose: THREE.Group, kind: 'normal' | 'runner' | 'armored', dist: number, boss = false) {
+    const inner = goose.userData.inner as THREE.Group | undefined, feet = goose.userData.feet as THREE.Mesh[] | undefined;
+    if (!inner || !feet) return;
+    const w = boss ? { step: 0.8, rock: 0.16 } : kind === 'runner' ? { step: 0.3, rock: 0.17 } : kind === 'armored' ? { step: 0.55, rock: 0.24 } : { step: 0.45, rock: 0.22 };
+    const phase = (dist / w.step) * Math.PI;                 // one half-turn of the wave per step
+    const s = Math.sin(phase), c = Math.cos(phase);
+    inner.rotation.z = s * w.rock;                           // rock side to side
+    inner.rotation.y = s * 0.09;                             // shoulders twist with each step
+    inner.rotation.x = Math.abs(c) * -0.04;                  // slight forward lean as it pushes off
+    inner.position.x = s * 0.05;                             // sway over the planted foot
+    inner.position.y = Math.abs(c) * 0.06;                   // lift between steps
+    feet[0]!.position.z = 0.04 + s * 0.14; feet[0]!.position.y = 0.04 + Math.max(0, c) * 0.07;
+    feet[1]!.position.z = 0.04 - s * 0.14; feet[1]!.position.y = 0.04 + Math.max(0, -c) * 0.07;
+  }
+
+  /**
+   * Show a duck's health: a bar above it once it is hurt, and a brief red flash on each hit.
+   * `frac` is health / max health (0..1).
+   */
+  setDuckHealth(duck: THREE.Group, frac: number, flash = false) {
+    let bar = duck.getObjectByName('hpbar') as THREE.Group | undefined;
+    if (!bar) {
+      bar = new THREE.Group(); bar.name = 'hpbar'; bar.position.y = 1.5;
+      const bg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x222222 })); bg.scale.set(0.7, 0.09, 1);
+      const fg = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0x5ed25e })); fg.name = 'fill'; fg.scale.set(0.66, 0.06, 1);
+      bar.add(bg, fg); duck.add(bar);
+    }
+    const f = Math.max(0.001, Math.min(1, frac)), fill = bar.getObjectByName('fill') as THREE.Sprite;
+    bar.visible = frac < 0.999;
+    fill.scale.x = 0.66 * f; fill.position.x = -0.33 * (1 - f);                  // shrink toward the left edge
+    (fill.material as THREE.SpriteMaterial).color.setHex(f > 0.5 ? 0x5ed25e : f > 0.25 ? 0xf2b632 : 0xe84040);
+    if (flash) duck.userData.flash = 1;
+  }
+
+  private updateDuckFlash(dt: number) {
+    this.ducks.forEach(d => {
+      const f = (d.userData.flash as number | undefined) ?? 0;
+      if (f <= 0 && !d.userData.flashing) return;
+      const next = Math.max(0, f - dt / 250);
+      d.userData.flash = next; d.userData.flashing = next > 0;
+      (d.userData.body as THREE.Mesh[] | undefined)?.forEach(m => {
+        const mat = m.material as THREE.MeshStandardMaterial;
+        mat.emissive.setHex(0xff2020); mat.emissiveIntensity = next * 0.8;
+      });
+    });
+  }
+
+  /* ----- the lemonade stand at the end of the path: what the geese are trying to reach ----- */
+  private stand = new THREE.Group();
+  private standBase = new THREE.Vector3();
+  private standShake = 0;
+  private standCheer = false;
+  private standBurstAt = 0;
+
+  private buildStand() {
+    const g = this.stand, end = this.curve.getPointAt(0.955), tg = this.curve.getTangentAt(0.955);
+    // beside the road, on whichever side faces the middle of the island
+    const side = new THREE.Vector3(-tg.z, 0, tg.x).normalize();
+    if (Math.abs(end.z + side.z) > Math.abs(end.z - side.z)) side.negate();
+    const pos = end.clone().addScaledVector(side, 1.7);
+    g.position.set(pos.x, 0, pos.z); this.standBase.copy(g.position);
+    g.rotation.y = Math.atan2(end.x - pos.x, end.z - pos.z);                 // front faces the road
+
+    const wood = M(0x9a6a3a), stripeA = M(0xffe14d), stripeB = M(0xffffff);
+    g.add(mk(new THREE.BoxGeometry(1.6, 0.75, 0.8), wood, 0, 0.375, 0));       // counter
+    g.add(mk(new THREE.BoxGeometry(1.7, 0.06, 0.9), M(0xc89a62), 0, 0.78, 0));   // counter top
+    [-0.75, 0.75].forEach(x => g.add(mk(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), wood, x, 0.8, -0.35)));
+    for (let i = 0; i < 8; i++) {                                              // striped awning
+      const s = mk(new THREE.BoxGeometry(0.22, 0.05, 1.1), i % 2 ? stripeB : stripeA, -0.77 + i * 0.22, 1.62, 0.1);
+      s.rotation.x = 0.28; g.add(s);
+    }
+    g.add(mk(new THREE.BoxGeometry(1.76, 0.22, 0.04), M(0xffffff), 0, 1.45, 0.62));  // sign board
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 40;
+    const cx = cv.getContext('2d');
+    if (cx) {
+      cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, 256, 40);
+      cx.fillStyle = '#e8a800'; cx.font = 'bold 30px sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText('LEMONADE', 128, 22);
+    }
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }));
+    sign.position.set(0, 1.45, 0.645); g.add(sign);
+    const jug = mk(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 12), M(0xfff27a, { roughness: 0.2 }), -0.4, 0.98, 0.05);
+    g.add(jug);
+    [0.1, 0.35, 0.6].forEach((x, i) => g.add(mk(new THREE.SphereGeometry(0.075, 10, 8), M(0xffe033), x - 0.05, 0.86, 0.15 + (i % 2) * 0.1)));   // lemons
+    [0.3, 0.5].forEach(x => g.add(mk(new THREE.CylinderGeometry(0.05, 0.04, 0.1, 8), M(0xffffff), x, 0.86, -0.15)));                        // cups
+    this.stage.add(g);
+    this.anims.push((dt, t) => {
+      if (this.standShake > 0) {
+        this.standShake = Math.max(0, this.standShake - dt);
+        const k = this.standShake / 400;
+        g.position.x = this.standBase.x + Math.sin(t / 22) * 0.07 * k; g.position.z = this.standBase.z + Math.cos(t / 27) * 0.07 * k;
+        if (this.standShake === 0) g.position.copy(this.standBase);
+      }
+      if (this.standCheer) {                                                     // victory bounce and a spray of lemon-yellow confetti
+        g.position.y = Math.abs(Math.sin(t / 180)) * 0.12;
+        if (t - this.standBurstAt > 380) { this.standBurstAt = t; this.featherBurst(new THREE.Vector3(g.position.x, 1.2, g.position.z), 8, 0xffe033); }
+      }
+    });
+  }
+
+  /** Where the stand is, in map pixels (ducks can't be built on it). */
+  standMap() { return { x: this.standBase.x * S + 400, y: this.standBase.z * S + 270 }; }
+  /** A goose got through: the stand jolts. */
+  standHit() { this.standShake = 400; }
+  cheerStand(on = true) { this.standCheer = on; if (!on) this.stand.position.y = 0; }
+
+  /* ----- victory march: every duck waddles to the stand ----- */
+  private marchers: { m: THREE.Group; from: THREE.Vector3; to: THREE.Vector3; ms: number; t: number; yaw: number; steps: number }[] = [];
+  /** Called when a marching duck puts a foot down. The game hooks its footstep sound here. */
+  onFootstep: (() => void) | null = null;
+  private lastStepAt = 0;
+
+  /** Rock a duck from side to side as it walks. `dist` is how far it has gone. */
+  private waddleDuck(m: THREE.Group, dist: number) {
+    const s = Math.sin((dist / 0.4) * Math.PI);
+    m.rotation.z = s * 0.2; m.position.y = Math.abs(Math.cos((dist / 0.4) * Math.PI)) * 0.07;
+  }
+
+  /**
+   * Send these ducks waddling to gather around the lemonade stand. Resolves to how long the walk
+   * takes in ms (the slowest duck, at most about 4.5 s) so the caller can wait for it.
+   */
+  marchDucks(ducks: THREE.Group[]): number {
+    const c = this.standBase, inward = Math.atan2(-c.z, -c.x);
+    let longest = 0;
+    ducks.forEach((m, i) => {
+      const a = inward + (ducks.length > 1 ? (i / (ducks.length - 1) - 0.5) * Math.PI * 0.95 : 0), r = 2.1 + (i % 3) * 0.55;
+      const to = new THREE.Vector3(c.x + Math.cos(a) * r, 0, c.z + Math.sin(a) * r), from = m.position.clone();
+      const ms = Math.min(4500, Math.max(1500, (from.distanceTo(to) / 2.2) * 1000));
+      longest = Math.max(longest, ms);
+      this.marchers.push({ m, from, to, ms, t: 0, yaw: Math.atan2(to.x - from.x, to.z - from.z), steps: 0 });
+    });
+    this.cheerStand(true);
+    return longest;
+  }
+
+  private updateMarch(dt: number, time: number) {
+    this.marchers.forEach(k => {
+      k.t = Math.min(k.ms, k.t + dt);
+      const f = k.t / k.ms, e = f * f * (3 - 2 * f) * 0.4 + f * 0.6;          // quick start, gentle arrival
+      if (f < 1) {
+        k.m.position.set(k.from.x + (k.to.x - k.from.x) * e, 0, k.from.z + (k.to.z - k.from.z) * e);
+        k.m.rotation.y = k.yaw;
+        const walked = k.from.distanceTo(k.to) * e;
+        this.waddleDuck(k.m, walked);
+        const steps = Math.floor(walked / 0.4);                                // one tick per step, but at most one every 70 ms across the whole crowd
+        if (steps > k.steps) { k.steps = steps; if (time - this.lastStepAt > 70) { this.lastStepAt = time; this.onFootstep?.(); } }
+      } else {                                                                 // arrived: turn to the stand and hop
+        k.m.rotation.z = 0;
+        k.m.rotation.y = Math.atan2(this.standBase.x - k.m.position.x, this.standBase.z - k.m.position.z);
+        k.m.position.y = Math.abs(Math.sin(time / 170 + k.yaw * 3)) * 0.12;
+      }
+    });
+  }
+
+  /* ----- power-up markers on geese ----- */
+  private iconCache = new Map<PowerUp, THREE.CanvasTexture>();
+
+  /** A glowing ring on the ground and an icon above the goose, so a power-up is easy to spot. */
+  addPowerMark(goose: THREE.Group, p: PowerUp) {
+    const def = POWER[p];
+    const ring = mk(new THREE.TorusGeometry(0.55, 0.05, 8, 28), new THREE.MeshBasicMaterial({ color: def.color, transparent: true, opacity: 0.9 }), 0, 0.07, 0);
+    ring.rotation.x = Math.PI / 2; ring.name = 'powerring'; goose.add(ring);
+    let tex = this.iconCache.get(p);
+    if (!tex) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+      const cx = cv.getContext('2d');
+      if (cx) { cx.font = '44px sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(def.emoji, 32, 36); }
+      tex = new THREE.CanvasTexture(cv); this.iconCache.set(p, tex);
+    }
+    const icon = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+    icon.scale.set(0.42, 0.42, 1); icon.position.set(0, 1.95, 0); icon.name = 'powericon'; goose.add(icon);
+  }
+  /** Pulse the ring so it reads as "active". */
+  pulsePowerMark(goose: THREE.Group, t: number) {
+    const ring = goose.getObjectByName('powerring');
+    if (ring?.visible) ring.scale.setScalar(1 + Math.sin(t / 160) * 0.12);
+  }
+  /** The power-up is used up (a broken shield): hide its marks. */
+  clearPowerMark(goose: THREE.Group) {
+    goose.getObjectByName('powerring')?.removeFromParent();
+    goose.getObjectByName('powericon')?.removeFromParent();
   }
 
   /** Level badge on a placed duck: none at Lv 1, a silver ring at Lv 2, gold at Lv 3. */
@@ -388,7 +626,45 @@ export class World {
     return m;
   }
   remove(o: THREE.Object3D) { this.dyn.remove(o); this.ducks.delete(o as THREE.Group); }
-  clearDynamic() { this.dyn.clear(); this.ducks.clear(); }
+  clearDynamic() { this.dyn.clear(); this.ducks.clear(); this.feathers = []; this.shakeLeft = 0; this.marchers = []; this.cheerStand(false); }
+
+  /* ----- juice: camera shake and feather bursts ----- */
+  private shakeLeft = 0; private shakeMs = 1; private shakePower = 0;
+  private feathers: { m: THREE.Mesh; v: THREE.Vector3; spin: number; life: number }[] = [];
+  private featherGeo = new THREE.SphereGeometry(0.06, 6, 4);
+  private featherMats = [0xffffff, 0xeeeeee, 0xdddddd].map(c => new THREE.MeshBasicMaterial({ color: c, transparent: true }));
+
+  /** Shake the camera. `power` is in world units (about 0.05 for a nudge, 0.15 for a big hit). Keeps the stronger shake if one is running. */
+  shake(power: number, ms: number) {
+    if (this.shakeLeft > 0 && this.shakePower * (this.shakeLeft / this.shakeMs) > power) return;
+    this.shakePower = power; this.shakeLeft = ms; this.shakeMs = ms;
+  }
+
+  /** A puff of white feathers from a popped goose. */
+  featherBurst(at: THREE.Vector3, count = 10, color?: number) {
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(this.featherGeo, this.featherMats[i % this.featherMats.length]!.clone());
+      if (color !== undefined) (m.material as THREE.MeshBasicMaterial).color.setHex(color);
+      m.scale.set(1, 0.3, 2.2);
+      m.position.set(at.x, at.y + 0.5, at.z);
+      const a = Math.random() * Math.PI * 2, s = 1.2 + Math.random() * 1.8;
+      this.dyn.add(m);
+      this.feathers.push({ m, v: new THREE.Vector3(Math.cos(a) * s, 2.2 + Math.random() * 1.8, Math.sin(a) * s), spin: (Math.random() - 0.5) * 12, life: 0 });
+    }
+  }
+
+  private updateFeathers(dt: number) {
+    const s = dt / 1000;
+    this.feathers = this.feathers.filter(f => {
+      f.life += s;
+      f.v.y -= 7 * s; f.v.multiplyScalar(1 - 1.5 * s);          // gravity and air drag: they drift down
+      f.m.position.addScaledVector(f.v, s);
+      f.m.rotation.x += f.spin * s; f.m.rotation.z += f.spin * s;
+      (f.m.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - f.life / 0.9);
+      if (f.life >= 0.9 || f.m.position.y < 0.05) { this.dyn.remove(f.m); (f.m.material as THREE.Material).dispose(); return false; }
+      return true;
+    });
+  }
 
   /* ----- path helpers (t is 0..1 along the path) ----- */
   /** The path as map-pixel points, for 2D overviews like the minimap. */
@@ -474,7 +750,15 @@ export class World {
     c.th += (c.tTh - c.th) * k; c.ph += (c.tPh - c.ph) * k; c.r += (c.tR - c.r) * k;
     const th = c.th + c.par * 0.35, ph = c.ph + Math.sin(t / 3000) * (c.auto ? 0.02 : 0);
     this.cam.position.set(c.r * Math.sin(ph) * Math.sin(th), c.r * Math.cos(ph), c.r * Math.sin(ph) * Math.cos(th));
+    if (this.shakeLeft > 0) {                                      // decaying random offset, so the island jolts without drifting
+      this.shakeLeft = Math.max(0, this.shakeLeft - dt);
+      const p = this.shakePower * (this.shakeLeft / this.shakeMs);
+      this.cam.position.x += (Math.random() - 0.5) * 2 * p; this.cam.position.y += (Math.random() - 0.5) * 2 * p; this.cam.position.z += (Math.random() - 0.5) * 2 * p;
+    }
     this.cam.lookAt(0, c.ly, 0);
+    this.updateFeathers(dt);
+    this.updateDuckFlash(dt);
+    this.updateMarch(dt, t);
     this.anims.forEach(a => a(dt, t));
     this.renderer.render(this.scene, this.cam);
   }
