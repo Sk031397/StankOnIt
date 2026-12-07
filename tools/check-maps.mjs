@@ -1,7 +1,7 @@
 // Sanity-check every round layout of every world (src/shared/maps.ts) with the same curve maths the game uses.
 // Run after adding or editing a layout:  node --experimental-strip-types tools/check-maps.mjs
 import * as THREE from 'three';
-import { MAPS } from '../src/shared/maps.ts';
+import { MAPS, STAND_T } from '../src/shared/maps.ts';
 import { ROUNDS } from '../src/shared/balance.ts';
 
 const S = 40,
@@ -98,9 +98,9 @@ for (const world of MAPS) {
     if (build < 0.6)
       fail(id, `only ${(build * 100).toFixed(0)}% of the island is buildable`);
     // the lemonade stand sits beside the road near its end: make sure that corner is on the island
-    const end = curve.getPointAt(0.955),
+    const end = curve.getPointAt(STAND_T),
       [stx, sty] = toMap(end);
-    if (stx < 14 || stx > 786 || sty < 14 || sty > 526)
+    if (stx < 30 || stx > 770 || sty < 30 || sty > 510)
       fail(
         id,
         `the lemonade stand would sit at ${stx.toFixed(0)},${sty.toFixed(0)}, too close to the edge`

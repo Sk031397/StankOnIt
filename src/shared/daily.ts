@@ -90,10 +90,10 @@ export const WORLD_RULES: Record<string, WorldRule> = {
   },
   'moonlit-meadow': {
     name: 'Night Watch',
-    desc: 'Laser ducks are 15% cheaper, but geese have 5% more health.',
+    desc: 'Laser ducks are 20% cheaper, and the geese are a little thinner on the ground.',
     apply: (r) => {
-      r.costMul.laser *= 0.85;
-      r.hpMul *= 1.05;
+      r.costMul.laser *= 0.8;
+      r.countMul *= 0.95;
     },
   },
 };

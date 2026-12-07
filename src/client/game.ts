@@ -23,6 +23,7 @@ import {
 import { World, w2, PROJECTILE_COLORS } from './world';
 import { exitExpandedMode, getWebViewMode } from '@devvit/web/client';
 import { currentChallenge, standForPost } from './daily';
+import { GATE_T, STAND_T } from '../shared/maps';
 import {
   showLeaderboard,
   submitScore,
@@ -83,6 +84,8 @@ type Enemy = {
   m: THREE.Group;
   inner: THREE.Group;
   bar: THREE.Sprite;
+  base: number; // full size: a goose steps out of the gate small and grows to this
+  biting?: number | undefined; // ms since it reached the stand and lunged at it
   power?: PowerUp | undefined;
   shield: number; // a power-up this goose carries, and what is left of a shield
 };
@@ -97,6 +100,16 @@ type Tower = {
   lv: number;
   spent: number; // upgrade level (1..MAX_LV) and coins put in, for the sell refund
   hp: number; // health; geese peck ducks beside the path, and at 0 the duck is gone for good
+  displaced?: boolean | undefined; // the new map's road, pond or stand covers it: move it, or it is refunded at Start
+};
+/** How a run stood just before a round began: enough to play that round over after failing it. */
+type Snapshot = {
+  round: number; // rounds finished at that point (the retried round is round + 1)
+  coins: number;
+  lives: number;
+  kills: number;
+  ducksPlaced: number;
+  towers: { x: number; y: number; key: DuckKey; lv: number; spent: number; hp: number }[];
 };
 type Shot = {
   m: THREE.Object3D;
@@ -155,20 +168,21 @@ const HUD = PORTRAIT
 /** The bar that opens when a placed duck is tapped: upgrade / sell / close, along the bottom of the map. */
 const BAR = (() => {
   const w = Math.min(MAP.w - 20, 540),
-    h = PORTRAIT ? 84 : 64;
+    h = PORTRAIT ? 118 : 98;
   const btn = PORTRAIT
-    ? { up: 140, sell: 130, close: 52, h: 50 }
-    : { up: 150, sell: 124, close: 44, h: 40 };
+    ? { up: 132, sell: 120, move: 104, close: 52, h: 46 }
+    : { up: 124, sell: 106, move: 96, close: 44, h: 38 };
   const close = w / 2 - btn.close / 2 - 10,
     sell = close - btn.close / 2 - 8 - btn.sell / 2,
-    up = sell - btn.sell / 2 - 8 - btn.up / 2;
+    move = sell - btn.sell / 2 - 8 - btn.move / 2,
+    up = move - btn.move / 2 - 8 - btn.up / 2;
   const rect: Rect = {
     x: MAP.x + MAP.w / 2 - w / 2,
     y: MAP.y + MAP.h - h - 10,
     w,
     h,
   };
-  return { w, h, btn, x: { close, sell, up }, rect };
+  return { w, h, btn, x: { close, sell, move, up }, rect };
 })();
 
 /** Minimap in the map's top-right corner (island aspect 840:580). Portrait drops it below the labels. */
@@ -229,10 +243,15 @@ class GameScene extends Phaser.Scene {
   private barLabel!: Phaser.GameObjects.Text;
   private barUp!: Phaser.GameObjects.Container;
   private barSell!: Phaser.GameObjects.Container;
+  private barMove!: Phaser.GameObjects.Container;
   private mini!: Minimap;
   private hint!: Hint;
   private tut: TutStep = 'off';
   private tipSpot: { x: number; y: number; v: THREE.Vector3 } | null = null;
+  private checkpoint: Snapshot | null = null; // the state when the current round began (for "retry round")
+  private roundDamage = 0; // lives the stand lost in the round that is running
+  private repairable = 0; // lives of last round's damage that can still be repaired (until the next Start)
+  private repairBtn!: Phaser.GameObjects.Container;
   private paused = false;
   private speed = 1;
   private modeTxt!: Phaser.GameObjects.Text;
@@ -242,7 +261,7 @@ class GameScene extends Phaser.Scene {
     super('game');
   }
 
-  create() {
+  create(data?: { snapshot?: Snapshot }) {
     this.lives = R.lives;
     this.coins = R.startCoins;
     this.round = 0;
@@ -264,6 +283,8 @@ class GameScene extends Phaser.Scene {
     this.leaked = 0;
     this.over = false;
     this.paused = false;
+    this.roundDamage = 0;
+    this.repairable = 0;
     this.speed = 1;
     world.clearDynamic();
     world.hideRing();
@@ -431,6 +452,12 @@ class GameScene extends Phaser.Scene {
         (speedBtn.list[1] as Phaser.GameObjects.Text).setText(this.speed + 'x');
       }
     );
+    // "Repair" floats beside the lemonade stand between rounds, for as long as last round's damage can still be fixed
+    this.repairBtn = woodButton(this, 0, 0, 230, 42, 'Repair', () => this.repairStand())
+      .setDepth(25)
+      .setVisible(false);
+    world.openGate(false);
+    world.setGateMarker(true);
     this.msg = this.add
       .text(
         MAP.x + MAP.w / 2,
@@ -450,6 +477,7 @@ class GameScene extends Phaser.Scene {
 
     this.buildTowerBar();
     this.mini = new Minimap(this, MINI, CH.map, world.pathMap(), world.pond);
+    this.mini.setMap(world.pathMap(), world.pond, world.gateMap(), world.standMap());
     this.hint = new Hint(this, HINT.at, HINT.w, () => this.endTutorial());
     this.tipSpot = null;
     this.tut = 'off';
@@ -511,7 +539,50 @@ class GameScene extends Phaser.Scene {
         if (!isInline()) world.zoom(dy); // inline, the wheel scrolls the page instead
       }
     );
+    if (data?.snapshot) this.restore(data.snapshot);
     this.refresh();
+    if (data?.snapshot) {
+      // retrying a failed round: say so, and what was put back
+      const n = data.snapshot.round + 1;
+      this.showRoundIntro(
+        `RETRY: ROUND ${n} OF ${ROUNDS}`,
+        `${CH.map.name} · ${CH.map.layouts[data.snapshot.round]?.name ?? ''}`,
+        'Your coins, ducks and the stand are back as they were before this round. Change your defence, then press Start.'
+      );
+    } else if (tutorialDone()) {
+      const first = CH.map.layouts[0]?.name ?? '';
+      this.showRoundIntro(
+        `ROUND 1 OF ${ROUNDS}`,
+        `${CH.map.name} · ${first}`,
+        'Place your ducks, then press Start. The geese enter through the gate with the bobbing arrow and head for the lemonade stand: the more get through, the more of it breaks. After each round the map changes, and you can move your ducks and repair the stand.'
+      );
+    }
+  }
+
+  /**
+   * Put the run back as it stood when a round began: the map for that round, the coins and lives, and every duck
+   * with its level and health. Pressing Start then plays that round again.
+   */
+  private restore(s: Snapshot) {
+    this.round = s.round;
+    this.coins = s.coins;
+    this.lives = s.lives;
+    this.kills = s.kills;
+    this.ducksPlaced = s.ducksPlaced;
+    world.setLayout(s.round); // layout index = rounds already finished
+    this.mini.setMap(world.pathMap(), world.pond, world.gateMap(), world.standMap());
+    world.setStandHealth(this.lives / R.lives, true);
+    this.modeTxt.setText(`${MODE_LABEL}  ·  ${CH.map.layouts[s.round]?.name ?? ''}`);
+    s.towers.forEach((t) => {
+      const v = w2(t.x, t.y),
+        m = world.addDuck(t.key, v.x, v.z);
+      world.setDuckLevel(m, t.lv);
+      m.scale.setScalar(sizeOf(t.lv));
+      world.setDuckHealth(m, t.hp / duckMaxHp(t.key, t.lv));
+      this.towers.push({ x: t.x, y: t.y, d: DUCKS[t.key], key: t.key, m, cool: 0, kick: 0, lv: t.lv, spent: t.spent, hp: t.hp });
+    });
+    canRelayout = false;
+    this.msg.setText(`${CH.map.layouts[s.round]?.name ?? 'The map'}: ${this.preview()}`);
   }
 
   /* ----- first-run tutorial: each step advances only when the player does the real action ----- */
@@ -607,32 +678,38 @@ class GameScene extends Phaser.Scene {
       .rectangle(0, 0, w, h, 0x2c1a0b, 0.92)
       .setStrokeStyle(3, 0xf2b632);
     this.barLabel = this.add
-      .text(-w / 2 + 14, 0, '', {
+      .text(-w / 2 + 14, -h / 2 + 8, '', {
         fontFamily: FONT,
         fontSize: px(15),
         fontStyle: 'bold',
         color: '#fff3d6',
         lineSpacing: 2,
       })
-      .setOrigin(0, 0.5);
-    this.barUp = woodButton(this, x.up, 0, btn.up, btn.h, '', () =>
+      .setOrigin(0, 0);
+    const by = h / 2 - btn.h / 2 - 8; // buttons sit on the bottom row, the label above them
+    this.barUp = woodButton(this, x.up, by, btn.up, btn.h, '', () =>
       this.upgrade()
     );
-    this.barSell = woodButton(this, x.sell, 0, btn.sell, btn.h, '', () =>
+    this.barSell = woodButton(this, x.sell, by, btn.sell, btn.h, '', () =>
       this.sell()
     );
-    const close = woodButton(this, x.close, 0, btn.close, btn.h, '✕', () => {
+    this.barMove = woodButton(this, x.move, by, btn.move, btn.h, 'Move', () =>
+      this.startMove()
+    );
+    const close = woodButton(this, x.close, by, btn.close, btn.h, '✕', () => {
       SFX.click();
       this.selectTower(null);
     });
-    this.bar.add([bg, this.barLabel, this.barUp, this.barSell, close]);
+    this.bar.add([bg, this.barLabel, this.barUp, this.barSell, this.barMove, close]);
   }
 
   private overBar(p: Phaser.Input.Pointer) {
     return (
       (this.bar.visible && inRect(BAR.rect, p.x, p.y)) ||
       this.mini.contains(p.x, p.y) ||
-      this.hint.contains(p.x, p.y)
+      this.hint.contains(p.x, p.y) ||
+      (!!this.intro && inRect(this.intro.rect, p.x, p.y)) ||
+      (this.repairBtn.visible && Math.abs(p.x - this.repairBtn.x) < 118 && Math.abs(p.y - this.repairBtn.y) < 24)
     );
   }
 
@@ -648,12 +725,14 @@ class GameScene extends Phaser.Scene {
       up === null ? 'Max Lv' : 'Up 🪙' + up
     );
     this.barUp.setAlpha(up !== null && this.coins >= up ? 1 : 0.55);
+    this.barMove.setAlpha(this.running ? 0.55 : 1); // ducks only move between rounds
     (this.barSell.list[1] as Phaser.GameObjects.Text).setText(
       'Sell 🪙' + refund(tw)
     );
   }
 
   private selectTower(tw: Tower | null) {
+    this.moving = null; // choosing (or closing) a duck ends any move in progress
     this.selTower = tw;
     if (!tw) {
       this.bar.setVisible(false);
@@ -726,59 +805,169 @@ class GameScene extends Phaser.Scene {
     );
   }
 
+  /** Pay to rebuild the stand: restores lives, but only up to the damage it took in the round just played. */
+  private repairStand() {
+    if (this.running || this.over) return;
+    const per = TUNE.repairPerLife,
+      want = Math.min(this.repairable, R.lives - this.lives),
+      n = Math.min(want, Math.floor(this.coins / per));
+    if (n <= 0) {
+      SFX.click();
+      return void this.msg.setText(`Not enough coins: rebuilding the stand costs ${per} coins for each life.`);
+    }
+    this.coins -= n * per;
+    this.lives += n;
+    this.repairable -= n;
+    SFX.place();
+    journey.action('stand_repaired', String(n));
+    this.msg.setText(
+      `You rebuilt the stand: +${n} ${n === 1 ? 'life' : 'lives'} for ${n * per} coins.` +
+        (this.repairable > 0 ? ` ${this.repairable} more can be fixed once you have the coins.` : '')
+    );
+    this.refresh();
+  }
+
+  /** Keep the Repair button over the stand (the camera moves) and its price current. */
+  private updateRepair() {
+    const n = Math.min(this.repairable, R.lives - this.lives);
+    const show = !this.running && !this.over && n > 0;
+    this.repairBtn.setVisible(show);
+    if (!show) return;
+    (this.repairBtn.list[1] as Phaser.GameObjects.Text).setText(`Repair stand: +${n} (${n * TUNE.repairPerLife} coins)`);
+    const sp = world.toScreen(world.standTop());
+    const x = Math.max(MAP.x + 120, Math.min(MAP.x + MAP.w - 120, sp.x));
+    const y = Math.max(MAP.y + 40, Math.min((this.bar.visible ? BAR.rect.y : MAP.y + MAP.h) - 70, sp.y - 24));
+    this.repairBtn.setPosition(x, y);
+    this.repairBtn.setAlpha(this.coins >= TUNE.repairPerLife ? 1 : 0.55);
+  }
+
   /**
    * Between rounds the island changes: the next round is played on the world's next map layout.
-   * Ducks that the new road, pond or lemonade stand now covers are picked up and refunded in full.
+   * Ducks that the new road, pond or lemonade stand now covers are marked (pulsing amber) so the player can move
+   * them for free; any still marked when Start is pressed are picked up and refunded in full.
    */
   private nextMap() {
     world.setLayout(this.round); // this.round rounds are done, so layout index `round` is the next one
-    this.mini.setMap(world.pathMap(), world.pond);
+    this.mini.setMap(world.pathMap(), world.pond, world.gateMap(), world.standMap());
+    world.setStandHealth(this.lives / R.lives, true); // the rebuilt island keeps the stand as damaged as it was
     const name = CH.map.layouts[this.round]?.name ?? '';
     this.modeTxt.setText(`${MODE_LABEL}  ·  ${name}`);
     const stand = world.standMap();
-    let picked = 0,
-      refund = 0;
-    this.towers = this.towers.filter((tw) => {
+    let displaced = 0;
+    this.towers.forEach((tw) => {
       const covered =
         world.nearPath(tw.x, tw.y, 38) ||
         Math.hypot(tw.x - stand.x, tw.y - stand.y) <= 52 ||
         this.inPond(tw.x, tw.y);
-      if (!covered) return true;
-      picked++;
-      refund += tw.spent;
-      this.coins += tw.spent;
-      world.featherBurst(tw.m.position, 6);
-      world.remove(tw.m);
-      return false;
+      tw.displaced = covered;
+      world.setDuckAlert(tw.m, covered);
+      if (covered) displaced++;
     });
-    if (this.selTower && !this.towers.includes(this.selTower))
-      this.selectTower(null);
+    this.selectTower(null); // also ends any move in progress
     this.refresh();
     journey.action('map_changed', `round_${this.round + 1}`);
-    this.mapNote =
-      `New map: ${name}.` +
-      (picked
-        ? ` ${picked} ${picked === 1 ? 'duck was' : 'ducks were'} picked up and refunded ${refund} coins.`
-        : '');
+    const s = displaced === 1 ? '' : 's';
+    this.mapNote = displaced
+      ? `New map: ${name}. ${displaced} duck${s} on the new road (pulsing amber): tap ${displaced === 1 ? 'it' : 'one'}, then Move. Any left there are refunded at Start.`
+      : `New map: ${name}. Your ducks all fit it.`;
+    if (this.repairable > 0) this.mapNote += ` Repair the stand beside it first (${this.repairable} lives).`;
+    const repairNote =
+      this.repairable > 0
+        ? ` The stand lost ${this.repairable} ${this.repairable === 1 ? 'life' : 'lives'} last round: tap Repair beside it to rebuild (${TUNE.repairPerLife} coins each).`
+        : '';
+    this.showRoundIntro(
+      `ROUND ${this.round + 1} OF ${ROUNDS}`,
+      `${CH.map.name} · ${name}`,
+      (displaced
+        ? `${displaced} duck${s} must move: tap a pulsing duck, then Move, then tap a free spot.`
+        : 'All your ducks still fit. You can still move any duck for free: tap it, then Move.') +
+        repairNote +
+        ` Geese enter from the ${world.entryDir()} gate (green dot on the minimap).`
+    );
   }
+
+  /* ----- the round banner: what changed, shown at the start of every round ----- */
+  private intro: { c: Phaser.GameObjects.Container; rect: Rect } | null = null;
+
+  private showRoundIntro(title: string, subtitle: string, body: string) {
+    this.intro?.c.destroy();
+    const w = Math.min(MAP.w - 30, 500),
+      h = PORTRAIT ? 150 : 124;
+    const cx = MAP.x + MAP.w / 2,
+      cy = MAP.y + (PORTRAIT ? 250 : 175);
+    const c = this.add.container(cx, cy).setDepth(45);
+    const bg = this.add
+      .rectangle(0, 0, w, h, 0x2c1a0b, 0.93)
+      .setStrokeStyle(4, 0xf2b632)
+      .setInteractive({ useHandCursor: true });
+    const t1 = this.add
+      .text(0, -h / 2 + 14, title, { fontFamily: FONT, fontSize: px(24), fontStyle: 'bold', color: '#ffd34d' })
+      .setOrigin(0.5, 0);
+    const t2 = this.add
+      .text(0, -h / 2 + (PORTRAIT ? 48 : 44), subtitle, { fontFamily: FONT, fontSize: px(17), fontStyle: 'bold', color: '#fff3d6' })
+      .setOrigin(0.5, 0);
+    const t3 = this.add
+      .text(0, -h / 2 + (PORTRAIT ? 78 : 70), body, {
+        fontFamily: FONT,
+        fontSize: px(14),
+        color: '#cfe8c8',
+        align: 'center',
+        wordWrap: { width: w - 30 },
+      })
+      .setOrigin(0.5, 0);
+    c.add([bg, t1, t2, t3]);
+    c.setAlpha(0);
+    this.tweens.add({ targets: c, alpha: 1, duration: 250 });
+    const close = () => {
+      if (this.intro?.c !== c) return;
+      this.intro = null;
+      this.tweens.add({ targets: c, alpha: 0, duration: 300, onComplete: () => c.destroy() });
+    };
+    bg.on('pointerup', close);
+    this.time.delayedCall(7000, close);
+    this.intro = { c, rect: { x: cx - w / 2, y: cy - h / 2, w, h } };
+  }
+
+  /* ----- moving ducks (free, between rounds) ----- */
+  private moving: Tower | null = null;
+
+  private startMove() {
+    const tw = this.selTower;
+    if (!tw) return;
+    SFX.click();
+    if (this.running) return void this.msg.setText('Ducks can only be moved between rounds.');
+    this.moving = tw;
+    this.msg.setText(`Tap a free spot to move your ${tw.d.n} there. It's free. Tap ✕ to cancel.`);
+    world.hideRing();
+  }
+
   private mapNote = '';
 
-  private valid(x: number, y: number) {
+  /** Is this a legal place for a duck? Off the road, the pond and the stand, on the island, and clear of other ducks. */
+  private spotOk(x: number, y: number, ignore?: Tower) {
     return (
-      this.sel !== null &&
-      this.coins >= cost(this.sel) &&
       !world.nearPath(x, y, 38) &&
       x > 8 &&
       x < 792 &&
       y > 8 &&
       y < 532 &&
-      !this.towers.some((t) => Math.hypot(t.x - x, t.y - y) < 34) &&
+      !this.towers.some((t) => t !== ignore && Math.hypot(t.x - x, t.y - y) < 34) &&
       Math.hypot(x - world.standMap().x, y - world.standMap().y) > 52 && // not on the lemonade stand
       !this.inPond(x, y)
     );
   }
 
+  private valid(x: number, y: number) {
+    return this.sel !== null && this.coins >= cost(this.sel) && this.spotOk(x, y);
+  }
   private hover(p: Phaser.Input.Pointer) {
+    if (this.moving) {
+      // preview where the moved duck would go: green if legal, red if not
+      if (!inRect(MAP, p.x, p.y) || this.overBar(p)) return world.hideRing();
+      const m = world.pick(p.x, p.y);
+      if (!m) return world.hideRing();
+      return world.showRing(m.v, stats(this.moving).r, this.spotOk(m.x, m.y, this.moving));
+    }
     if (this.selTower) return; // keep the selected duck's range ring
     if (!this.sel || !inRect(MAP, p.x, p.y) || this.overBar(p)) {
       world.hideRing();
@@ -801,6 +990,27 @@ class GameScene extends Phaser.Scene {
       .map((t) => ({ t, d: Math.hypot(t.x - g.x, t.y - g.y) }))
       .filter((o) => o.d < 30)
       .sort((a, b) => a.d - b.d)[0];
+    if (this.moving) {
+      const tw = this.moving;
+      if (hit) {
+        SFX.click(); // tapping a duck while moving cancels the move
+        return this.selectTower(hit.t === tw ? tw : hit.t);
+      }
+      if (!this.spotOk(g.x, g.y, tw)) {
+        world.showRing(g.v, stats(tw).r, false);
+        return void this.msg.setText("Can't move there. Try a green spot.");
+      }
+      tw.x = g.x;
+      tw.y = g.y;
+      tw.m.position.set(g.v.x, 0, g.v.z);
+      tw.displaced = false;
+      world.setDuckAlert(tw.m, false);
+      SFX.place();
+      journey.action('duck_moved', tw.key);
+      this.msg.setText(`Moved your ${tw.d.n}.`);
+      this.selectTower(tw);
+      return;
+    }
     if (hit) {
       SFX.click();
       return this.selectTower(hit.t === this.selTower ? null : hit.t);
@@ -864,6 +1074,37 @@ class GameScene extends Phaser.Scene {
       return void this.msg.setText('Resume the game to start the round.');
     SFX.click();
     canRelayout = false;
+    this.moving = null;
+    this.intro?.c.destroy();
+    this.intro = null;
+    this.repairable = 0; // last round's damage can no longer be repaired once the next round starts
+    this.roundDamage = 0;
+    world.openGate(true); // the wave comes through the gate
+    world.setGateMarker(false);
+    SFX.honk();
+    // ducks still on the new road are picked up and refunded in full
+    const stranded = this.towers.filter((t) => t.displaced);
+    let strandedNote = '';
+    if (stranded.length) {
+      let back = 0;
+      stranded.forEach((tw) => {
+        back += tw.spent;
+        this.coins += tw.spent;
+        world.featherBurst(tw.m.position, 6);
+        world.remove(tw.m);
+      });
+      this.towers = this.towers.filter((t) => !t.displaced);
+      if (this.selTower && !this.towers.includes(this.selTower)) this.selectTower(null);
+      strandedNote = `${stranded.length} unmoved ${stranded.length === 1 ? 'duck was' : 'ducks were'} refunded ${back} coins.`;
+    }
+    this.checkpoint = {
+      round: this.round,
+      coins: this.coins,
+      lives: this.lives,
+      kills: this.kills,
+      ducksPlaced: this.ducksPlaced,
+      towers: this.towers.map((t) => ({ x: t.x, y: t.y, key: t.key, lv: t.lv, spent: t.spent, hp: t.hp })),
+    };
     this.round++;
     this.running = true;
     this.toSpawn = geeseInRound(this.round, R);
@@ -895,7 +1136,8 @@ class GameScene extends Phaser.Scene {
         '.'
       : '';
     this.msg.setText(
-      fresh ? `${head} ${NEW_KIND_MSG[fresh]}${powerMsg}` : head + powerMsg
+      (strandedNote ? strandedNote + ' ' : '') +
+        (fresh ? `${head} ${NEW_KIND_MSG[fresh]}${powerMsg}` : head + powerMsg)
     );
     this.refresh();
     if (this.tut === 'start') this.tutorial('watch');
@@ -903,7 +1145,10 @@ class GameScene extends Phaser.Scene {
   }
 
   private refresh() {
-    this.roundTxt.setText('Round ' + this.round + ' / ' + ROUNDS);
+    world.setStandHealth(this.lives / R.lives); // the fewer lives left, the more of the stand is on the ground
+    // before a round starts, show the round that is about to begin (so a new run reads 1, not 0)
+    const shown = this.running || this.over ? this.round : Math.min(ROUNDS, this.round + 1);
+    this.roundTxt.setText('Round ' + shown + ' / ' + ROUNDS);
     this.hud.setText('❤️ ' + this.lives + '\n🪙 ' + this.coins);
     this.updateBar();
   }
@@ -921,8 +1166,10 @@ class GameScene extends Phaser.Scene {
       won,
       ducks: this.ducksPlaced,
       lives: this.lives,
+      snapshot: won ? undefined : (this.checkpoint ?? undefined),
     };
     if (!won) {
+      world.collapseStand(); // the geese have broken the stand down
       this.msg.setText('Game over!');
       this.time.delayedCall(1200, () => this.scene.start('over', result));
       return;
@@ -933,6 +1180,7 @@ class GameScene extends Phaser.Scene {
     world.hideRing();
     world.onFootstep = () => SFX.step();
     const ms = world.marchDucks(this.towers.map((t) => t.m));
+    this.time.delayedCall(ms * 0.85, () => world.setStandHealth(1)); // the ducks fix the stand up as they arrive
     world.cinematic({ r: 15, ph: 0.95 });
     this.msg.setText(
       (this.leaked === 0
@@ -962,16 +1210,23 @@ class GameScene extends Phaser.Scene {
         this.spawnT = TUNE.spawnMs;
         this.toSpawn--;
         const boss = this.bossRound && this.toSpawn === 0;
+        if (this.toSpawn === 0) this.time.delayedCall(1000, () => world.openGate(false)); // that was the last goose
         const kind: GooseKind = boss ? 'normal' : kindAt,
           K = GOOSE[kind];
         const hp = gooseHp(this.round, R, kind, boss),
           g = world.makeGoose(kind);
-        g.group.scale.setScalar(boss ? 1.7 : K.scale);
+        const base = boss ? 1.7 : K.scale;
+        g.group.scale.setScalar(base * 0.4); // small until it has stepped out of the gate
+        if (boss) {
+          world.shake(0.1, 450); // a boss gets an entrance
+          SFX.honk();
+        }
         world.dyn.add(g.group);
         const power = boss ? undefined : (this.powers[slot] ?? undefined); // bosses are tough enough already
         if (power) world.addPowerMark(g.group, power);
         this.enemies.push({
-          t: 0,
+          t: GATE_T,
+          base,
           hp,
           max: hp,
           ph: Math.random() * 6,
@@ -988,6 +1243,20 @@ class GameScene extends Phaser.Scene {
     // move geese
     const honkers = this.enemies.filter((o) => o.power === 'honk' && !o.dead);
     this.enemies.forEach((e) => {
+      if (e.biting !== undefined) {
+        // at the stand: a quick lunge at it, then the goose is gone in a puff of feathers
+        e.biting += dt;
+        const lunge = Math.sin(Math.min(1, e.biting / 500) * Math.PI),
+          at = world.pointAt(STAND_T),
+          dir = world.tangentAt(STAND_T);
+        e.m.position.set(at.x + dir.x * 0.35 * lunge, 0, at.z + dir.z * 0.35 * lunge);
+        e.inner.rotation.x = -0.5 * lunge;
+        if (e.biting > 650) {
+          e.dead = true;
+          world.featherBurst(e.m.position, 8);
+        }
+        return;
+      }
       let mul = e.power === 'speed' ? POWER_TUNE.speedMul : 1;
       if (
         honkers.some(
@@ -1014,12 +1283,17 @@ class GameScene extends Phaser.Scene {
       e.m.position.copy(p);
       e.m.rotation.y = Math.atan2(tg.x, tg.z);
       world.waddle(e.m, e.kind, e.t * world.pathLen, !!e.boss);
-      if (e.t >= 1) {
-        e.dead = true;
+      e.m.scale.setScalar(e.base * (0.4 + 0.6 * Math.min(1, ((e.t - GATE_T) * world.pathLen) / 0.8))); // steps out of the gate
+      if (e.t >= STAND_T) {
+        // it has reached the lemonade stand: the stand takes the hit, and pieces break off it
+        e.biting = 0;
         this.leaked++;
         world.standHit();
+        SFX.tone(130, 0.18, 'square', 0.06, -50);
         if (e.boss) world.shake(0.14, 400);
-        this.lives = Math.max(0, this.lives - leakCost(!!e.boss));
+        const cost = leakCost(!!e.boss);
+        this.lives = Math.max(0, this.lives - cost);
+        this.roundDamage += cost;
         this.refresh();
       }
     });
@@ -1027,7 +1301,7 @@ class GameScene extends Phaser.Scene {
     this.towers.forEach((tw) => {
       let hurt = 0;
       for (const e of this.enemies) {
-        if (e.dead) continue;
+        if (e.dead || e.biting !== undefined) continue;
         const ex = e.m.position.x * 40 + 400,
           ey = e.m.position.z * 40 + 270;
         if (Math.hypot(ex - tw.x, ey - tw.y) <= TUNE.peck.range)
@@ -1064,7 +1338,7 @@ class GameScene extends Phaser.Scene {
       tw.kick = Math.max(0, tw.kick - dt / 200);
       const tp = w2(tw.x, tw.y);
       const tgt = this.enemies
-        .filter((e) => !e.dead && e.m.position.distanceTo(tp) <= st.r / 40)
+        .filter((e) => !e.dead && e.biting === undefined && e.m.position.distanceTo(tp) <= st.r / 40)
         .sort((a, b) => b.t - a.t)[0];
       if (tgt) {
         tw.m.rotation.y = Math.atan2(
@@ -1141,6 +1415,9 @@ class GameScene extends Phaser.Scene {
         this.running = false;
         journey.roundCleared(this.round, ROUNDS);
         SFX.roundClear();
+        this.repairable = Math.min(this.roundDamage, R.lives - this.lives); // only what this round broke can be fixed
+        world.openGate(false);
+        world.setGateMarker(true);
         this.nextMap();
         if (this.tut === 'watch') this.tutorial('upgrade');
         this.msg.setText(
@@ -1148,6 +1425,7 @@ class GameScene extends Phaser.Scene {
         );
       }
     }
+    this.updateRepair();
     this.hint.update(time);
     this.mini.update({
       ducks: this.towers.map((t) => ({
@@ -1180,6 +1458,7 @@ type Run = {
   won: boolean;
   ducks: number;
   lives: number;
+  snapshot?: Snapshot | undefined; // lost runs carry the start of the failed round, so it can be retried
 };
 
 class OverScene extends Phaser.Scene {
@@ -1320,11 +1599,35 @@ class OverScene extends Phaser.Scene {
         void this.submit(d);
       }
     ).setVisible(false);
-    woodButton(this, L.again.x, L.again.y, L.bw, L.bh, 'Play Again', () => {
-      SFX.click();
-      journey.start();
-      this.scene.start('game');
-    });
+    const snap = d.won ? undefined : d.snapshot;
+    if (snap) {
+      // after a loss the main button plays the failed round over, from how things stood just before it
+      woodButton(this, L.again.x, L.again.y, L.bw, L.bh, `Retry Round ${snap.round + 1}`, () => {
+        SFX.click();
+        journey.start();
+        this.scene.start('game', { snapshot: snap });
+      });
+      const startOver = this.add
+        .text(L.again.x, L.again.y - L.bh / 2 - 16, 'or start over from round 1', {
+          fontFamily: FONT,
+          fontSize: px(15),
+          color: '#cfe8c8',
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+      startOver.setStyle({ fontStyle: 'bold' });
+      startOver.on('pointerup', () => {
+        SFX.click();
+        journey.start();
+        this.scene.start('game');
+      });
+    } else {
+      woodButton(this, L.again.x, L.again.y, L.bw, L.bh, 'Play Again', () => {
+        SFX.click();
+        journey.start();
+        this.scene.start('game');
+      });
+    }
     soundButton(this, W - 40, 40);
 
     this.unlocked = recordRun(CH.map, d.round);
@@ -1347,12 +1650,13 @@ class OverScene extends Phaser.Scene {
   }
 
   private async submit(d: Run) {
-    const res = await submitScore(d);
+    const run = { round: d.round, kills: d.kills, won: d.won, ducks: d.ducks, lives: d.lives }; // not the retry snapshot
+    const res = await submitScore(run);
     if (!this.scene.isActive()) return;
     if (!res.ok) {
       const retryable = res.status === 0 || res.status >= 500;
       if (!this.savedLocal && res.status !== 429 && res.status !== 400) {
-        saveLocal(d);
+        saveLocal(run);
         this.savedLocal = true;
       }
       this.status.setText(

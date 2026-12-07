@@ -40,13 +40,7 @@ const PROFILES: Record<string, Profile> = {
     [1.2, 0.55, 0.1],
   ],
   // Moonlit Meadow: a quiet start, then a surge in round 3 and another push at the end.
-  'moonlit-meadow': [
-    [0.8, 0.05, 0],
-    [0.85, 0.1, 0.05],
-    [1.05, 0.18, 0.08],
-    [0.9, 0.15, 0.08],
-    [1, 0.18, 0.08],
-  ],
+  'moonlit-meadow': [[.75, .05, 0], [.8, .1, .05], [1, .18, .08], [.85, .15, .08], [.9, .18, .08]],
 };
 
 /** Plain default for an unknown map id: the old behaviour. */

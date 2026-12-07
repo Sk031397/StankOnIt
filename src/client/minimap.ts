@@ -36,6 +36,8 @@ export class Minimap {
   private live: Phaser.GameObjects.Graphics; // per frame: units, range, camera marker
   private icon: Phaser.GameObjects.Text;
   private open: boolean;
+  private gate: { x: number; y: number } | undefined; // where the geese come in
+  private stand: { x: number; y: number } | undefined; // the lemonade stand they are heading for
 
   constructor(
     scene: Phaser.Scene,
@@ -76,9 +78,16 @@ export class Minimap {
   }
 
   /** The next round has a new map: redraw the path and pond. */
-  setMap(path: [number, number][], pond: Pond) {
+  setMap(
+    path: [number, number][],
+    pond: Pond,
+    gate?: { x: number; y: number },
+    stand?: { x: number; y: number }
+  ) {
     this.path = path;
     this.pond = pond;
+    this.gate = gate;
+    this.stand = stand;
     if (this.open) this.drawBase();
   }
 
@@ -131,6 +140,16 @@ export class Minimap {
     };
     line(Math.max(3, 46 * k), t.edge);
     line(Math.max(2, 34 * k), t.road);
+    if (this.gate) {
+      const q = this.pt(this.gate.x, this.gate.y);
+      g.fillStyle(0x5ed25e, 1).fillCircle(q.x, q.y, 4.5);
+      g.lineStyle(1.5, 0x1d3d14, 1).strokeCircle(q.x, q.y, 4.5);
+    }
+    if (this.stand) {
+      const q = this.pt(this.stand.x, this.stand.y);
+      g.fillStyle(0xffe033, 1).fillRect(q.x - 4, q.y - 4, 8, 8);
+      g.lineStyle(1.5, 0x8a5a00, 1).strokeRect(q.x - 4, q.y - 4, 8, 8);
+    }
   }
 
   update(s: MinimapState) {

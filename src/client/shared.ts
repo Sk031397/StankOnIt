@@ -228,6 +228,11 @@ export const SFX = {
     this.tone(180, 0.35, 'sawtooth', 0.08, -90);
     setTimeout(() => this.tone(150, 0.45, 'sawtooth', 0.08, -80), 320);
   },
+  /** A goose-horn honk when a wave comes through the gate. */
+  honk() {
+    this.tone(420, 0.12, 'sawtooth', 0.07, -120);
+    setTimeout(() => this.tone(360, 0.16, 'sawtooth', 0.07, -100), 150);
+  },
   bossHit() {
     this.tone(120, 0.12, 'square', 0.06, -50);
   },
@@ -274,8 +279,8 @@ export function soundButton(s: Phaser.Scene, x: number, y: number) {
 export const HOWTO =
   '1. Pick a duck, then tap the grass to place it.\n' +
   '2. Press Start to send the geese. Each pop earns 🪙.\n' +
-  '3. Each goose that reaches the end costs a life (a boss costs 5).\n' +
-  '4. Tap a duck to upgrade it (Lv 3 max, heals it) or sell it. Geese peck ducks near the path, and a duck at 0 health is lost, no refund.\n' +
+  '3. Geese come through the gate and attack the lemonade stand: each one that reaches it costs a life (a boss costs 5) and breaks a piece. Repair it between rounds.\n' +
+  '4. Tap a duck to upgrade it (Lv 3 max, heals it), sell it, or move it (free, between rounds). Geese peck ducks near the path, and a duck at 0 health is lost, no refund.\n' +
   `5. Survive ${ROUNDS} rounds. Reaching round ${UNLOCK_ROUND} unlocks a new level.\n\n` +
   'Runner geese are fast but fragile. Armored geese take half a point less from every hit, so Bread and Laser handle them best.\n\n' +
   'Play the daily on consecutive days for a 🔥 streak: it unlocks party hats, crowns and golden ducks.';

@@ -722,5 +722,14 @@ export const MAPS: MapDef[] = [
 export const mapById = (id: string): MapDef | undefined =>
   MAPS.find((m) => m.id === id);
 
+/**
+ * How far along its path (0..1) a goose is when it reaches the lemonade stand. The stand sits on the road at this point;
+ * the rest of the road beyond it is never used, so every layout leaves the stand well inside the island.
+ */
+export const STAND_T = 0.94;
+
+/** Where along its path the entry gate stands, and where a goose first appears (it steps out of the gate). */
+export const GATE_T = 0.02;
+
 /** Round to reach on a level to unlock the next one (of 5). */
 export const UNLOCK_ROUND = 4;

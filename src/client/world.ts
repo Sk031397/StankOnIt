@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { W, H, type Rect } from './shared';
-import type { Layout, MapDef, Theme } from '../shared/maps';
+import { GATE_T, STAND_T, type Layout, type MapDef, type Theme } from '../shared/maps';
 import type { Cosmetic, MainDuck } from '../shared/community';
 import { POWER, type PowerUp } from '../shared/balance';
 
@@ -167,26 +167,18 @@ export class World {
     );
     this.pathPts = this.curve.getPoints(240);
     this.pathLen = this.curve.getLength();
-    const edge = mk(
-      new THREE.TubeGeometry(this.curve, 200, 0.72, 8),
-      M(T.edge),
-      0,
-      0.02,
-      0
-    );
+    // the road stops at the lemonade stand: build it from the part of the path the geese actually walk
+    const walked = this.curve.getSpacedPoints(400).slice(0, Math.round(400 * STAND_T) + 3);
+    const roadCurve = new THREE.CatmullRomCurve3(walked);
+    const edge = mk(new THREE.TubeGeometry(roadCurve, 200, 0.72, 8), M(T.edge), 0, 0.02, 0);
     edge.scale.y = 0.06;
-    const road = mk(
-      new THREE.TubeGeometry(this.curve, 200, 0.58, 8),
-      M(T.road),
-      0,
-      0.045,
-      0
-    );
+    const road = mk(new THREE.TubeGeometry(roadCurve, 200, 0.58, 8), M(T.road), 0, 0.045, 0);
     road.scale.y = 0.06;
     sc.add(edge, road);
 
     this.buildScenery(T);
     this.buildStand();
+    this.buildGate();
   }
   private buildScenery(T: Theme) {
     const sc = this.stage,
@@ -939,21 +931,30 @@ export class World {
     if (flash) duck.userData.flash = 1;
   }
 
+  /** Mark a duck as needing attention (the new road runs through it): it pulses amber until it is moved. */
+  setDuckAlert(duck: THREE.Group, on: boolean) {
+    duck.userData.alert = on;
+  }
+
   private updateDuckFlash(dt: number) {
+    const now = performance.now();
     this.ducks.forEach((d) => {
       const f = (d.userData.flash as number | undefined) ?? 0;
-      if (f <= 0 && !d.userData.flashing) return;
+      const alert = !!d.userData.alert;
+      if (f <= 0 && !d.userData.flashing && !alert && !d.userData.alerting) return;
       const next = Math.max(0, f - dt / 250);
       d.userData.flash = next;
       d.userData.flashing = next > 0;
+      d.userData.alerting = alert;
+      // a hit flashes red; a duck on the new road pulses amber (a hit wins while it lasts)
+      const hit = next > 0, pulse = alert ? 0.45 + 0.35 * Math.sin(now / 160) : 0;
       (d.userData.body as THREE.Mesh[] | undefined)?.forEach((m) => {
         const mat = m.material as THREE.MeshStandardMaterial;
-        mat.emissive.setHex(0xff2020);
-        mat.emissiveIntensity = next * 0.8;
+        mat.emissive.setHex(hit ? 0xff2020 : 0xffa000);
+        mat.emissiveIntensity = hit ? next * 0.8 : pulse;
       });
     });
   }
-
   /* ----- the lemonade stand at the end of the path: what the geese are trying to reach ----- */
   private stand = new THREE.Group();
   private standBase = new THREE.Vector3();
@@ -961,95 +962,108 @@ export class World {
   private standCheer = false;
   private standBurstAt = 0;
 
+  /** One breakable piece of the stand: it sits at `home`, and drops to `fallen` when the stand takes damage. */
+  private standParts: { obj: THREE.Group; homeP: THREE.Vector3; fallP: THREE.Vector3; homeR: THREE.Euler; fallR: THREE.Euler; k: number; broken: boolean }[] = [];
+  private standBody: THREE.Mesh | null = null;
+  private standCollapsed = false;
+
+  /**
+   * The lemonade stand: it sits on the road where it ends, facing the oncoming geese. Geese that reach it break it up piece
+   * by piece (see setStandHealth), and ducks rebuild it between rounds.
+   */
   private buildStand() {
     const g = this.stand,
-      end = this.curve.getPointAt(0.955),
-      tg = this.curve.getTangentAt(0.955);
-    // beside the road, on whichever side faces the middle of the island
-    const side = new THREE.Vector3(-tg.z, 0, tg.x).normalize();
-    if (Math.abs(end.z + side.z) > Math.abs(end.z - side.z)) side.negate();
-    const pos = end.clone().addScaledVector(side, 1.7);
+      end = this.curve.getPointAt(STAND_T),
+      tg = this.curve.getTangentAt(STAND_T);
+    g.clear();
+    this.standParts = [];
+    this.standCollapsed = false;
+    g.rotation.set(0, 0, 0);
+    // on the road, just past where the geese stop, with its front toward them
+    const pos = end.clone().addScaledVector(tg, 0.85);
     g.position.set(pos.x, 0, pos.z);
     this.standBase.copy(g.position);
-    g.rotation.y = Math.atan2(end.x - pos.x, end.z - pos.z); // front faces the road
+    g.rotation.y = Math.atan2(-tg.x, -tg.z);
 
     const wood = M(0x9a6a3a),
       stripeA = M(0xffe14d),
       stripeB = M(0xffffff);
-    g.add(mk(new THREE.BoxGeometry(1.6, 0.75, 0.8), wood, 0, 0.375, 0)); // counter
-    g.add(mk(new THREE.BoxGeometry(1.7, 0.06, 0.9), M(0xc89a62), 0, 0.78, 0)); // counter top
-    [-0.75, 0.75].forEach((x) =>
-      g.add(
-        mk(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), wood, x, 0.8, -0.35)
-      )
-    );
-    for (let i = 0; i < 8; i++) {
-      // striped awning
-      const s = mk(
-        new THREE.BoxGeometry(0.22, 0.05, 1.1),
-        i % 2 ? stripeB : stripeA,
-        -0.77 + i * 0.22,
-        1.62,
-        0.1
-      );
-      s.rotation.x = 0.28;
-      g.add(s);
-    }
-    g.add(
-      mk(new THREE.BoxGeometry(1.76, 0.22, 0.04), M(0xffffff), 0, 1.45, 0.62)
-    ); // sign board
-    const cv = document.createElement('canvas');
-    cv.width = 512;
-    cv.height = 60;
-    const cx = cv.getContext('2d');
-    if (cx) {
-      cx.fillStyle = '#ffffff';
-      cx.fillRect(0, 0, 512, 60);
-      cx.fillStyle = '#e8a800';
-      cx.textAlign = 'center';
-      cx.textBaseline = 'middle';
-      let size = 46;                                           // shrink long names (a subreddit's) until they fit the board
-      do { cx.font = `bold ${size}px sans-serif`; size -= 2; } while (cx.measureText(this.standText).width > 480 && size > 14);
-      cx.fillText(this.standText, 256, 33);
-    }
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.7, 0.2),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) })
-    );
-    sign.position.set(0, 1.45, 0.645);
-    g.add(sign);
-    const jug = mk(
-      new THREE.CylinderGeometry(0.14, 0.12, 0.34, 12),
-      M(0xfff27a, { roughness: 0.2 }),
-      -0.4,
-      0.98,
-      0.05
-    );
-    g.add(jug);
-    [0.1, 0.35, 0.6].forEach((x, i) =>
-      g.add(
-        mk(
-          new THREE.SphereGeometry(0.075, 10, 8),
-          M(0xffe033),
-          x - 0.05,
-          0.86,
-          0.15 + (i % 2) * 0.1
-        )
-      )
-    ); // lemons
-    [0.3, 0.5].forEach((x) =>
-      g.add(
-        mk(
-          new THREE.CylinderGeometry(0.05, 0.04, 0.1, 8),
-          M(0xffffff),
-          x,
-          0.86,
-          -0.15
-        )
-      )
-    ); // cups
+    this.standBody = mk(new THREE.BoxGeometry(1.6, 0.75, 0.8), wood, 0, 0.375, 0); // the counter itself never breaks off, but collapses at the end
+    g.add(this.standBody);
+
+    // a piece is a group placed at its pivot; `fall` is where it ends up on the ground in front of the stand
+    const rand = (n: number) => (Math.random() - 0.5) * n;
+    const part = (x: number, y: number, z: number, build: (p: THREE.Group) => void) => {
+      const p = new THREE.Group();
+      p.position.set(x, y, z);
+      build(p);
+      g.add(p);
+      this.standParts.push({
+        obj: p,
+        homeP: p.position.clone(),
+        fallP: new THREE.Vector3(x + rand(0.9), 0.07, 0.75 + Math.random() * 0.6),
+        homeR: p.rotation.clone(),
+        fallR: new THREE.Euler(rand(2.4), rand(3), rand(2.4)),
+        k: 0,
+        broken: false,
+      });
+    };
+    // breaking order, first to last
+    part(0.4, 0.86, -0.15, (p) => [-0.1, 0.1].forEach((x) => p.add(mk(new THREE.CylinderGeometry(0.05, 0.04, 0.1, 8), M(0xffffff), x, 0, 0)))); // cups
+    part(0.3, 0.86, 0.2, (p) => [-0.2, 0.05, 0.3].forEach((x, i) => p.add(mk(new THREE.SphereGeometry(0.075, 10, 8), M(0xffe033), x, 0, (i % 2) * 0.1)))); // lemons
+    part(-0.4, 0.98, 0.05, (p) => p.add(mk(new THREE.CylinderGeometry(0.14, 0.12, 0.34, 12), M(0xfff27a, { roughness: 0.2 }), 0, 0, 0))); // jug
+    const awning = (from: number, to: number, cx: number) => (p: THREE.Group) => {
+      for (let i = from; i < to; i++) {
+        const s = mk(new THREE.BoxGeometry(0.22, 0.05, 1.1), i % 2 ? stripeB : stripeA, -0.77 + i * 0.22 - cx, 0, 0);
+        s.rotation.x = 0.28;
+        p.add(s);
+      }
+    };
+    part(0.4, 1.62, 0.1, awning(4, 8, 0.4)); // awning, right half
+    part(0, 1.45, 0.62, (p) => {
+      // the sign: a board with the name on it (the subreddit's, or the moderators' choice)
+      p.add(mk(new THREE.BoxGeometry(1.76, 0.22, 0.04), M(0xffffff), 0, 0, 0));
+      const cv = document.createElement('canvas');
+      cv.width = 512;
+      cv.height = 60;
+      const cx = cv.getContext('2d');
+      if (cx) {
+        cx.fillStyle = '#ffffff';
+        cx.fillRect(0, 0, 512, 60);
+        cx.fillStyle = '#e8a800';
+        cx.textAlign = 'center';
+        cx.textBaseline = 'middle';
+        let size = 46; // shrink long names until they fit the board
+        do { cx.font = `bold ${size}px sans-serif`; size -= 2; } while (cx.measureText(this.standText).width > 480 && size > 14);
+        cx.fillText(this.standText, 256, 33);
+      }
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }));
+      sign.position.set(0, 0, 0.025);
+      p.add(sign);
+    });
+    part(-0.4, 1.62, 0.1, awning(0, 4, -0.4)); // awning, left half
+    part(0.75, 0.8, -0.35, (p) => p.add(mk(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), wood, 0, 0, 0))); // right post
+    part(-0.75, 0.8, -0.35, (p) => p.add(mk(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 8), wood, 0, 0, 0))); // left post
+    part(0, 0.78, 0, (p) => p.add(mk(new THREE.BoxGeometry(1.7, 0.06, 0.9), M(0xc89a62), 0, 0, 0))); // counter top
     this.stage.add(g);
+
     this.anims.push((dt, t) => {
+      // pieces fall to the ground when broken and fly back up when repaired
+      const ease = Math.min(1, (dt / 1000) * 7);
+      this.standParts.forEach((p) => {
+        p.k += ((p.broken ? 1 : 0) - p.k) * ease;
+        p.obj.position.lerpVectors(p.homeP, p.fallP, p.k);
+        p.obj.rotation.set(
+          p.homeR.x + (p.fallR.x - p.homeR.x) * p.k,
+          p.homeR.y + (p.fallR.y - p.homeR.y) * p.k,
+          p.homeR.z + (p.fallR.z - p.homeR.z) * p.k
+        );
+      });
+      if (this.standBody) {
+        const down = this.standCollapsed ? 1 : 0;
+        this.standBody.rotation.z += (down * 0.4 - this.standBody.rotation.z) * ease;
+        this.standBody.position.y += (0.375 - down * 0.2 - this.standBody.position.y) * ease;
+      }
       if (this.standShake > 0) {
         this.standShake = Math.max(0, this.standShake - dt);
         const k = this.standShake / 400;
@@ -1062,13 +1076,106 @@ export class World {
         g.position.y = Math.abs(Math.sin(t / 180)) * 0.12;
         if (t - this.standBurstAt > 380) {
           this.standBurstAt = t;
-          this.featherBurst(
-            new THREE.Vector3(g.position.x, 1.2, g.position.z),
-            8,
-            0xffe033
-          );
+          this.featherBurst(new THREE.Vector3(g.position.x, 1.2, g.position.z), 8, 0xffe033);
         }
       }
+    });
+  }
+
+  /**
+   * Show the stand's damage. `frac` is stand health, 0..1 (lives left over lives at the start): the more it has lost, the more
+   * pieces are on the ground. Called whenever lives change; going up again (a repair) puts pieces back with a sparkle.
+   */
+  setStandHealth(frac: number, snap = false) {
+    const f = Math.max(0, Math.min(1, frac)), n = this.standParts.length;
+    const broken = f >= 1 ? 0 : Math.min(n, Math.ceil((1 - f) * n));
+    this.standParts.forEach((p, i) => {
+      const now = i < broken;
+      if (now === p.broken) return;
+      p.broken = now;
+      if (snap) { p.k = now ? 1 : 0; return; } // a new map was just built: show the damage as it is, without the fall
+      const at = new THREE.Vector3().setFromMatrixPosition(p.obj.matrixWorld);
+      this.featherBurst(at.y > 0 ? at : new THREE.Vector3(this.standBase.x, 0.8, this.standBase.z), now ? 7 : 5, now ? 0xffe033 : 0xffffff);
+    });
+    if (f > 0 && this.standCollapsed) this.standCollapsed = false;
+  }
+
+  /** The last life is gone: everything falls and the counter caves in. */
+  collapseStand() {
+    this.standParts.forEach((p) => { p.broken = true; });
+    this.standCollapsed = true;
+    this.standShake = 700;
+    this.featherBurst(new THREE.Vector3(this.standBase.x, 0.8, this.standBase.z), 26, 0x9a6a3a);
+  }
+
+  /** Where a goose stands to attack the stand (in front of the counter). */
+  standTop() { return new THREE.Vector3(this.standBase.x, 1.9, this.standBase.z); }
+
+  /* ----- the entry gate: where every wave comes from ----- */
+  private gate = new THREE.Group();
+  private gateDoors: THREE.Group[] = [];
+  private gateOpen = false;
+  private gateMarker: THREE.Mesh | null = null;
+  private gateMarkerOn = true;
+
+  /** Where on the island the geese enter, as a compass word for the round banner. */
+  entryDir(): string {
+    const p = this.curve.getPointAt(GATE_T);
+    return Math.abs(p.x) / 10.5 > Math.abs(p.z) / 7.25 ? (p.x < 0 ? 'west' : 'east') : p.z < 0 ? 'north' : 'south';
+  }
+  /** The gate's position on the map, in map pixels, and which way the road leaves it (for the minimap arrow). */
+  gateMap() {
+    const p = this.curve.getPointAt(GATE_T), q = this.curve.getPointAt(GATE_T + 0.03);
+    return { x: p.x * S + 400, y: p.z * S + 270, dx: q.x - p.x, dy: q.z - p.z };
+  }
+
+  /** Swing the doors open for a wave, closed afterwards. */
+  openGate(open: boolean) { this.gateOpen = open; }
+  /** A bobbing arrow over the gate while the player is planning: "they come from here". */
+  setGateMarker(on: boolean) { this.gateMarkerOn = on; if (this.gateMarker) this.gateMarker.visible = on; }
+
+  private buildGate() {
+    const g = this.gate, id = this.map.id;
+    g.clear();
+    this.gateDoors = [];
+    const p = this.curve.getPointAt(GATE_T), tg = this.curve.getTangentAt(GATE_T);
+    g.position.set(p.x, 0, p.z);
+    g.rotation.y = Math.atan2(tg.x, tg.z); // +z runs along the road, away from the island edge
+    const col = id === 'frosty-fen' ? 0xcfe9f7 : id === 'desert-oasis' ? 0xd9b27c : id === 'moonlit-meadow' ? 0x6f7684 : 0x8b5a2b;
+    const stone = M(col, id === 'frosty-fen' ? { roughness: 0.15, metalness: 0.2 } : {});
+    const hw = 0.95;
+    [-hw, hw].forEach((x) => g.add(mk(new THREE.BoxGeometry(0.28, 1.9, 0.28), stone, x, 0.95, 0)));
+    g.add(mk(new THREE.BoxGeometry(hw * 2 + 0.5, 0.3, 0.34), stone, 0, 1.95, 0));
+    if (id === 'frosty-fen') g.add(mk(new THREE.BoxGeometry(hw * 2 + 0.3, 0.14, 0.4), M(0xffffff), 0, 2.16, 0)); // snow on top
+    if (id === 'desert-oasis') [-0.6, -0.2, 0.2, 0.6].forEach((x, i) => g.add(mk(new THREE.BoxGeometry(0.34, 0.5, 0.04), M(i % 2 ? 0xe04b3a : 0xffe14d), x, 1.6, 0.18))); // hanging cloth
+    if (id === 'moonlit-meadow') {
+      const lamp = mk(new THREE.SphereGeometry(0.13, 12, 10), new THREE.MeshBasicMaterial({ color: 0xffe08a }), 0, 2.28, 0);
+      g.add(lamp);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffd36b, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.scale.setScalar(1.5); glow.position.y = 2.28; g.add(glow);
+    }
+    // two doors, hinged on the posts: closed across the road, swung open for a wave
+    [-1, 1].forEach((s) => {
+      const hinge = new THREE.Group();
+      hinge.position.set(s * (hw - 0.14), 0.75, 0);
+      hinge.add(mk(new THREE.BoxGeometry(hw - 0.1, 1.4, 0.07), M(id === 'frosty-fen' ? 0xa9dcf2 : 0x6b4a2b), -s * (hw - 0.1) / 2, 0, 0));
+      hinge.userData.side = s;
+      g.add(hinge);
+      this.gateDoors.push(hinge);
+    });
+    // marker arrow
+    this.gateMarker = mk(new THREE.ConeGeometry(0.22, 0.45, 4), new THREE.MeshBasicMaterial({ color: 0xffd34d }), 0, 3.0, 0);
+    this.gateMarker.rotation.x = Math.PI; // points down at the gate
+    this.gateMarker.visible = this.gateMarkerOn;
+    g.add(this.gateMarker);
+    this.stage.add(g);
+    this.anims.push((dt, t) => {
+      const ease = Math.min(1, (dt / 1000) * 8);
+      this.gateDoors.forEach((d) => {
+        const s = d.userData.side as number, target = this.gateOpen ? s * 1.5 : 0; // swing back toward the island edge
+        d.rotation.y += (target - d.rotation.y) * ease;
+      });
+      if (this.gateMarker) this.gateMarker.position.y = 3.0 + Math.sin(t / 260) * 0.15;
     });
   }
 

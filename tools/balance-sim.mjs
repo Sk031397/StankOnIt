@@ -20,7 +20,7 @@ const merge = (t, o) => {
   }
 };
 if (process.env.SIM_TUNE) merge(B.TUNE, JSON.parse(process.env.SIM_TUNE));
-const { MAPS } = await import('../src/shared/maps.ts');
+const { MAPS, STAND_T, GATE_T } = await import('../src/shared/maps.ts');
 const { dailyChallenge, practiceChallenge, waveKinds, wavePowers } =
   await import('../src/shared/daily.ts');
 
@@ -205,7 +205,7 @@ function play(ch, bot, rnd) {
         const power = isBoss ? null : powers[idx],
           hp = B.gooseHp(round, R, kind, isBoss);
         enemies.push({
-          d: 0,
+          d: g.len * GATE_T,
           hp,
           max: hp,
           kind,
@@ -229,7 +229,7 @@ function play(ch, bot, rnd) {
             (boosted ? PT.honkMul : 1) *
             dt) /
           1000;
-        if (e.d >= g.len && !e.dead) {
+        if (e.d >= g.len * STAND_T && !e.dead) {
           e.dead = true;
           st.lives -= B.leakCost(e.boss);
         }

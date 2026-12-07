@@ -70,6 +70,7 @@ export const TUNE = {
   },
   upgrade: { costLv2: 0.75, costLv3: 1.25, dmg: 1, range: 0.15, rate: 0.85 },
   sell: 0.6,
+  repairPerLife: 35, // coins to rebuild one life of stand damage, offered at the start of the next round
   // some geese carry a power-up from round 2 on: chance = base + perRound for each later round, capped at max
   powers: { from: 3, base: 0.04, perRound: 0.015, max: 0.18 },
   // geese peck ducks that stand close to the path. Pecks add up per goose in range; a destroyed duck is gone for good, with no refund.
