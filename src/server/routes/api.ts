@@ -4,6 +4,7 @@ import {
   MAX_ROUND,
   decodeScore,
   encodeScore,
+  type AcceptedRival,
   type ErrorResponse,
   type HallEntry,
   type HallResponse,
@@ -20,6 +21,7 @@ import {
 import {
   challengeTag,
   dailyChallenge,
+  practiceChallenge,
   isDateKey,
   maxKills,
   parseOverride,
@@ -31,7 +33,7 @@ import {
   activeStreak,
   bossTitle,
   isCosmetic,
-  isMainDuck,
+  legacyOutfit,  isMainDuck,
   nextReward,
   parseIdentity,
   nextStreak,
@@ -44,12 +46,16 @@ import {
 } from '../../shared/community';
 import { ensureScoreThread } from '../core/post';
 import { keys } from '../core/keys';
+import { noteUser } from '../core/cleanup';
+import { mapById } from '../../shared/maps';
 
 export const api = new Hono();
 
 const TOP = 8;
 const MAX_DUCKS = 150; // more than fit on any island
-const MIN_RUN_MS = 20_000; // a real 10-round run takes minutes; blocks replayed/spammed submissions
+const MIN_RUN_MS = 20_000; // a real run takes minutes; blocks replayed/spammed submissions
+const SAVE_AGAIN_MS = 3_000; // saving the same run again (the Save score button)
+
 
 /** This post's challenge. Daily posts store their date in postData; anything else uses today. */
 function challenge() {
@@ -131,7 +137,7 @@ async function recordBossHit(
 
 /**
  * Boss rewards are granted lazily: once this post's boss is down, anyone with damage on it
- * gets the Snoo duck (and the halo on a Weekly post) the next time the server sees them.
+ * gets the Comet duck (and the halo on a Weekly post) the next time the server sees them.
  * Returns the outfits granted just now.
  */
 async function grantBossRewards(
@@ -145,7 +151,7 @@ async function grantBossRewards(
   const goal =
     Number(h.goal ?? 0) || Number(context.postData?.goal ?? 0) || FIRST_GOAL;
   if (Number(h.geese ?? 0) < goal || !dmg) return [];
-  const earned: Cosmetic[] = challenge().weekly ? ['snoo', 'halo'] : ['snoo'];
+  const earned: Cosmetic[] = challenge().weekly ? ['comet', 'halo'] : ['comet'];
   const owned = await redis.hGetAll(keys.unlocks(user));
   const fresh = earned.filter((id) => !owned[id]);
   if (fresh.length)
@@ -171,14 +177,15 @@ async function getLoadout(
     ...new Set<Cosmetic>([
       'none',
       ...fromStreak,
-      ...Object.keys(owned).filter(isCosmetic),
+      ...Object.keys(owned).map(legacyOutfit).filter(isCosmetic),
     ]),
   ];
   // players who never chose keep the old behaviour: best streak reward on every duck
   const best = rewardFor(streak?.best ?? 0)?.id ?? 'none';
+  const savedOutfit = legacyOutfit(saved.outfit);
   const outfit =
-    isCosmetic(saved.outfit) && unlocked.includes(saved.outfit)
-      ? saved.outfit
+    isCosmetic(savedOutfit) && unlocked.includes(savedOutfit)
+      ? savedOutfit
       : best;
   return {
     unlocked,
@@ -193,13 +200,14 @@ async function top(key: string): Promise<ScoreEntry[]> {
     by: 'rank',
     reverse: true,
   });
-  const streaks = await Promise.all(rows.map((r) => getStreak(r.member)));
+  const [streaks, worlds] = await Promise.all([Promise.all(rows.map((r) => getStreak(r.member))), redis.hGetAll(keys.worlds(key))]);
   const today = todayKey();
   return rows.map((r, i) => ({
     rank: i + 1,
     username: r.member,
     ...decodeScore(r.score),
     streak: activeStreak(streaks[i] ?? null, today),
+    world: worlds[r.member],
   }));
 }
 
@@ -229,7 +237,7 @@ async function keepBest(
 /** Validate a run against this post's rules so impossible scores never reach the board. */
 function parseRun(body: unknown): SubmitScoreRequest | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { round, kills, won, lives, ducks } = body as Record<string, unknown>;
+  const { round, kills, won, lives, ducks, level, runId } = body as Record<string, unknown>;
   if (
     ![round, kills, lives, ducks].every(Number.isInteger) ||
     typeof won !== 'boolean'
@@ -239,7 +247,8 @@ function parseRun(body: unknown): SubmitScoreRequest | null {
     k = kills as number,
     l = lives as number,
     d = ducks as number,
-    rules = challenge().rules;
+    world = typeof level === 'string' ? mapById(level) : undefined,
+    rules = (world ? practiceChallenge(world) : challenge()).rules; // a Levels run is checked against the map it was played on
   if (
     r < 0 ||
     r > MAX_ROUND ||
@@ -249,8 +258,10 @@ function parseRun(body: unknown): SubmitScoreRequest | null {
     d > MAX_DUCKS
   )
     return null;
-  if (won ? r !== MAX_ROUND || l < 1 || l > rules.lives : l !== 0) return null;
-  return { round: r, kills: k, won, lives: l, ducks: d };
+  // a win needs every round and a life left; any other run (lost, or saved partway through) has 0 or more lives left
+  if (won ? r !== MAX_ROUND || l < 1 || l > rules.lives : l < 0 || l > rules.lives) return null;
+  const id = typeof runId === 'string' && /^[a-z0-9]{6,24}$/.test(runId) ? runId : undefined;
+  return { round: r, kills: k, won, lives: l, ducks: d, ...(world ? { level: world.id } : {}), ...(id ? { runId: id } : {}) };
 }
 
 /** Splash and game: the player, this post's community goal, streak and yesterday's recap. */
@@ -276,6 +287,7 @@ api.get('/status', async (c) => {
       yesterday:
         y && typeof y === 'object' ? (y as unknown as Yesterday) : null,
       loadout: username ? await getLoadout(username, streak) : null,
+      rival: username ? await acceptedRival(username) : null,
     });
   } catch (error) {
     console.error(`Status error for post ${postId}:`, error);
@@ -319,26 +331,45 @@ api.post('/score', async (c) => {
   if (!run) return c.json(err('Invalid score'), 400);
 
   try {
+    // the same run saved again (during the game, then at the end) only needs a short gap; a new run needs a real one
+    const runKey = run.runId ? keys.runSeen(postId, username, run.runId) : null;
+    const seen = runKey ? await redis.hGetAll(runKey) : {};
+    const continuing = seen.kills !== undefined;
     const last = Number((await redis.get(keys.lastRun(postId, username))) ?? 0);
-    if (Date.now() - last < MIN_RUN_MS)
-      return c.json(err('Slow down: that run was too quick to count'), 429);
+    if (Date.now() - last < (continuing ? SAVE_AGAIN_MS : MIN_RUN_MS))
+      return c.json(err(continuing ? 'Saved a moment ago: try again in a few seconds' : 'Slow down: that run was too quick to count'), 429);
     await redis.set(keys.lastRun(postId, username), String(Date.now()), {
       expiration: new Date(Date.now() + 86_400_000),
     });
 
+    await noteUser(username); // so this account is checked from time to time, and cleared if it is ever deleted
     const score = encodeScore(run),
       ch = challenge();
+    const counted = { kills: Number(seen.kills ?? 0), ducks: Number(seen.ducks ?? 0) };
+    const newKills = Math.max(0, run.kills - counted.kills),
+      newDucks = Math.max(0, run.ducks - counted.ducks);
     const [newDailyBest, newAllTimeBest, prevStreak] = await Promise.all([
       keepBest(keys.board(postId), username, score),
       keepBest(keys.allTime, username, score),
       getStreak(username),
-      // every run counts toward the community goal, not just personal bests
+      // every run counts toward the community goal, not just personal bests; a run saved more than once counts once
       redis
-        .hIncrBy(keys.community(postId), 'geese', run.kills)
-        .then((total) => recordBossHit(postId, username, run.kills, total)),
-      redis.hIncrBy(keys.community(postId), 'ducks', run.ducks),
-      redis.hIncrBy(keys.community(postId), 'runs', 1),
+        .hIncrBy(keys.community(postId), 'geese', newKills)
+        .then((total) => recordBossHit(postId, username, newKills, total)),
+      redis.hIncrBy(keys.community(postId), 'ducks', newDucks),
+      redis.hIncrBy(keys.community(postId), 'runs', continuing ? 0 : 1),
     ]);
+    // remember which world each new best was set in, so others can take it on from the leaderboard
+    const world = run.level ?? ch.map.id;
+    if (newDailyBest) await redis.hSet(keys.worlds(keys.board(postId)), { [username]: world });
+    // the latest save, checked like any score: a comment describes this run, not just the best one
+    await redis.hSet(keys.lastSave(postId, username), { round: String(run.round), kills: String(run.kills), won: run.won ? '1' : '0', lives: String(run.lives), world });
+    await redis.expire(keys.lastSave(postId, username), 172_800);
+    if (newAllTimeBest) await redis.hSet(keys.worlds(keys.allTime), { [username]: world });
+    if (runKey) {
+      await redis.hSet(runKey, { kills: String(Math.max(counted.kills, run.kills)), ducks: String(Math.max(counted.ducks, run.ducks)) });
+      await redis.expire(runKey, 172_800);
+    }
 
     // streak: only a run on today's daily post starts or extends it
     const updated = nextStreak(prevStreak, ch.custom ? 'challenge' : ch.date, todayKey()); // challenge posts never build streaks
@@ -357,10 +388,10 @@ api.post('/score', async (c) => {
         return [];
       }
     );
-    const [daily, allTime, shared, comm, loadout] = await Promise.all([
+    const [daily, allTime, , comm, loadout] = await Promise.all([
       standing(keys.board(postId), username),
       standing(keys.allTime, username),
-      redis.get(keys.shared(postId, username)),
+      redis.get(keys.shareAt(postId, username)),
       community(postId),
       getLoadout(username, updated ?? prevStreak),
     ]);
@@ -371,7 +402,7 @@ api.post('/score', async (c) => {
       newAllTimeBest,
       daily: daily!,
       allTime: allTime!,
-      shared: !!shared,
+      shared: false, // a player can always comment again
       community: comm,
       loadout,
       bossUnlocks,
@@ -394,7 +425,7 @@ api.post('/score', async (c) => {
 /**
  * Post the player's best run as a reply to the post's stickied score thread, from their
  * own account. Only called from an explicit button tap. The text is built here from the
- * stored score, never from client input, and each player can share once per post.
+ * stored score, never from client input. A player can comment as often as they like, each time by their own tap.
  */
 api.post('/share', async (c) => {
   const { postId } = context;
@@ -403,26 +434,38 @@ api.post('/share', async (c) => {
   if (!username) return c.json(err('Log in to Reddit to share'), 401);
 
   try {
-    if (await redis.get(keys.shared(postId, username)))
-      return c.json(err('Already shared on this post'), 409);
+
     const me = await standing(keys.board(postId), username);
     if (!me) return c.json(err('Play a run first'), 400);
 
-    const ch = challenge();
-    const result = me.won
-      ? `I survived all ${MAX_ROUND} rounds with ${me.lives} ${me.lives === 1 ? 'life' : 'lives'} left and popped ${me.kills} geese!`
-      : `I held the pond until round ${me.round} and popped ${me.kills} geese.`;
+    // describe the run the player just saved: its round, geese and world, so each comment matches that moment
+    const s = await redis.hGetAll(keys.lastSave(postId, username));
+    const run = s.round
+      ? { round: Number(s.round), kills: Number(s.kills), won: s.won === '1', lives: Number(s.lives), world: mapById(s.world ?? '')?.name, worldId: s.world }
+      : { round: me.round, kills: me.kills, won: me.won, lives: me.lives, world: undefined, worldId: undefined };
+    const ch = challenge(), world = run.world ?? ch.map.name;
+    const geese = `${run.kills} ${run.kills === 1 ? 'goose' : 'geese'}`;
+    const result = run.won
+      ? `I survived all ${MAX_ROUND} rounds on ${world} with ${run.lives} ${run.lives === 1 ? 'life' : 'lives'} left and got ${geese}!`
+      : `I made it to round ${run.round} of ${MAX_ROUND} on ${world} and got ${geese}.`;
     const text =
-      `🦆 **Duck Defense ${challengeTag(ch)}: ${ch.twist.name} on ${ch.map.name}**\n\n` +
-      `${result} That's #${me.rank} on today's leaderboard. Can you beat it?`;
-
+      `🦆 **u/${username} · Duck Defense ${challengeTag(ch)} · Level: ${world}**\n\n` +
+      `${result} My best puts me #${me.rank} on today's leaderboard. Can you beat it? Reply **yes** to take it on.`;
     const thread = await ensureScoreThread(postId);
     const comment = await reddit.submitComment({
       id: thread,
       text,
       runAs: 'USER',
     });
-    await redis.set(keys.shared(postId, username), comment.id);
+    await Promise.all([
+      redis.set(keys.shareAt(postId, username), String(Date.now()), { expiration: new Date(Date.now() + 86_400_000) }),
+      redis.set(keys.shared(postId, username), comment.id),
+      redis.set(keys.sharedBy(comment.id), `${postId}|${username}`), // so deleting the comment can free the share
+      redis.hSet(keys.scoreComment(comment.id), {
+        user: username, round: String(run.round), kills: String(run.kills), won: run.won ? '1' : '0', lives: String(run.lives), world: run.worldId ?? ch.map.id,
+      }), // so a 'yes' reply can take this score on
+      redis.expire(keys.scoreComment(comment.id), 30 * 86_400),
+    ]);
     return c.json<ShareResponse>({ type: 'share', commentId: comment.id });
   } catch (error) {
     console.error(`Share error for post ${postId}:`, error);
@@ -479,4 +522,22 @@ api.get('/hall', async (c) => {
     console.error('Hall error:', error);
     return c.json(err('Could not load the hall of fame'), 500);
   }
+});
+/** The score this player said 'yes' to in a score thread, if they have one waiting (lasts a day). */
+async function acceptedRival(user: string): Promise<AcceptedRival | null> {
+  const raw = await redis.get(keys.accepted(user));
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw) as AcceptedRival;
+    return mapById(r.world) ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The player started the challenge they accepted: it is used up. */
+api.post('/rival/clear', async (c) => {
+  const username = await reddit.getCurrentUsername();
+  if (username) await redis.del(keys.accepted(username));
+  return c.json({ type: 'ok' });
 });

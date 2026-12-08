@@ -16,6 +16,7 @@ export type ScoreEntry = {
   won: boolean;
   lives: number; // lives left (only meaningful for wins)
   streak: number; // current daily streak (0 if broken)
+  world?: string | undefined; // the world (map id) this best score was set in, so others can play it
 };
 
 export type Standing = {
@@ -43,7 +44,11 @@ export type StatusResponse = {
   streak: StreakInfo | null;
   yesterday: Yesterday | null;
   loadout: Loadout | null; // null when logged out
+  /** A score this player said 'yes' to in the score thread: their next Play starts in that world. */
+  rival?: AcceptedRival | null | undefined;
 };
+
+export type AcceptedRival = { user: string; round: number; kills: number; won: boolean; lives: number; world: string };
 
 export type LoadoutRequest = { outfit: Cosmetic; main: MainDuck };
 
@@ -60,8 +65,10 @@ export type SubmitScoreRequest = {
   round: number;
   kills: number;
   won: boolean;
-  lives: number;
+  lives: number; // lives left; a run saved partway through still has some
   ducks: number;
+  level?: string | undefined; // the world, when the run was started from the Levels menu (standard rules on that map)
+  runId?: string | undefined; // the same id each time one run is saved, so saving again never counts its geese twice
 };
 
 export type SubmitScoreResponse = {

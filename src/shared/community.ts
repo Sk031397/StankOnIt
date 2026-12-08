@@ -30,7 +30,7 @@ export const activeStreak = (s: Streak | null, today: string) =>
   s && (s.last === today || s.last === prevDay(today)) ? s.count : 0;
 
 /* ----- rewards: cosmetic only, so the leaderboard stays fair. Unlocked for good by your best streak. ----- */
-export type Cosmetic = 'none' | 'party' | 'crown' | 'gold' | 'snoo' | 'halo';
+export type Cosmetic = 'none' | 'party' | 'crown' | 'gold' | 'comet' | 'halo';
 export const STREAK_REWARDS: {
   days: number;
   id: Cosmetic;
@@ -40,7 +40,7 @@ export const STREAK_REWARDS: {
   { days: 2, id: 'party', name: 'Party hats', emoji: '🎉' },
   { days: 4, id: 'crown', name: 'Crowns', emoji: '👑' },
   { days: 7, id: 'gold', name: 'Golden ducks', emoji: '✨' },
-  { days: 14, id: 'snoo', name: 'Snoo duck', emoji: '👽' },
+  { days: 14, id: 'comet', name: 'Comet duck', emoji: '☄️' },
 ];
 
 /** Every outfit a player can wear, with how it is earned. Cosmetic only, so the leaderboard stays fair. */
@@ -70,9 +70,9 @@ export const OUTFITS: {
     how: 'Reach a 7-day daily streak',
   },
   {
-    id: 'snoo',
-    name: 'Snoo duck',
-    emoji: '👽',
+    id: 'comet',
+    name: 'Comet duck',
+    emoji: '☄️',
     how: 'Help defeat a community boss, or reach a 14-day streak',
   },
   {
@@ -99,6 +99,8 @@ export type Loadout = {
   main: MainDuck;
 };
 
+/** Outfits saved under an old id keep working: the old 'snoo' outfit is now the Comet duck. */
+export const legacyOutfit = (v: unknown) => (v === 'snoo' ? 'comet' : v);
 export const isCosmetic = (v: unknown): v is Cosmetic =>
   OUTFITS.some((o) => o.id === v);
 export const isMainDuck = (v: unknown): v is MainDuck =>
@@ -251,11 +253,25 @@ export function scoreThreadText(
     );
   } else if (y) {
     parts.push(
-      `Nobody defended the pond yesterday (Daily #${y.day} on ${y.map}). Be today's first champion!`
+      `Nobody defended the lemonade stand yesterday (Daily #${y.day} on ${y.map}). Be today's first champion!`
     );
   }
   parts.push(
     `Today's community goal: **${fmtNum(todayGoal)} geese**. Tap **Comment my score** after a run to post your result here.`
   );
   return parts.join('\n\n');
+}
+
+/** Account checks: how often each player's account is looked up, and how many are checked per run. */
+export const ACCOUNT_CHECK_EVERY_MS = 14 * 86_400_000;
+export const ACCOUNT_RECHECK_MISSED_MS = 86_400_000;
+export const ACCOUNT_CHECKS_PER_RUN = 25;
+
+/** Which players are due for an account check: last checked at least `every` ms ago (or never), oldest first, at most `limit`. */
+export function dueForCheck(rows: { member: string; score: number }[], now: number, every = ACCOUNT_CHECK_EVERY_MS, limit = ACCOUNT_CHECKS_PER_RUN): string[] {
+  return rows
+    .filter((r) => r.score <= now - every)
+    .sort((a, b) => a.score - b.score)
+    .slice(0, limit)
+    .map((r) => r.member);
 }

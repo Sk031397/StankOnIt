@@ -15,6 +15,10 @@ import {
   lastGesture,
   setPendingLevel,
   mouseReallyMoved,
+  setPendingRival,
+  isInline,
+  hostEl,
+  HOST_ID,
 } from './shared';
 import { requestExpandedMode } from '@devvit/web/client';
 import { World } from './world';
@@ -24,16 +28,19 @@ import { challengeTag } from '../shared/daily';
 import { showLeaderboard } from './leaderboard';
 import { showLevels } from './levels';
 import { journey } from './telemetry';
-import type { MapDef } from '../shared/maps';
+import { mapById, type MapDef } from '../shared/maps';
 import { fetchStatus, cachedLook } from './status';
 import { showLocker } from './locker';
 import { showHall } from './hall';
 import { championLine, fmtNum } from '../shared/community';
-import type { StatusResponse } from '../shared/api';
+import type { AcceptedRival, StatusResponse } from '../shared/api';
 
 // The splash shows this post's daily map; 3D island lives in its own canvas under Phaser's transparent canvas
+/** Height of the bar pinned to the top of the title screen (Locker, Hall, sound). */
+const TOP_BAR = 60;
+
 const DAILY = dailyForPost();
-const world = new World(document.getElementById('game')!, DAILY.map, standForPost());
+const world = new World(hostEl(), DAILY.map, standForPost());
 world.cinematic({ spin: 0.07, r: 19, ph: 1.12, ly: 0.5, snap: true });
 world.setLoadout(cachedLook()); // parade ducks wear the streak reward too
 const ambient = new Ambient(world);
@@ -43,6 +50,9 @@ relayoutOnRotate(() => true);
 class SplashScene extends Phaser.Scene {
   private ui!: Phaser.GameObjects.Container;
   private hint!: Phaser.GameObjects.Text;
+  /** The bar pinned to the top (Locker, Hall, sound). Read by the browser tests. */
+  bar!: Phaser.GameObjects.Container;
+  private rival: AcceptedRival | null = null; // a score accepted in the score thread
   private going = false;
 
   constructor() {
@@ -55,6 +65,7 @@ class SplashScene extends Phaser.Scene {
     const L = PORTRAIT
       ? {
           sign: 150,
+          signH: 140,
           banner: 312,
           bannerH: 122,
           play: H - 245,
@@ -62,19 +73,20 @@ class SplashScene extends Phaser.Scene {
           heroX: W / 2 - 200,
         }
       : {
-          sign: 95,
-          banner: 222,
+          sign: 125, // a shorter sign, starting below the top bar
+          signH: 120,
+          banner: 228,
           bannerH: 78,
-          play: 405,
-          row: 475,
+          play: 410,
+          row: 478,
           heroX: W / 2 - 235,
         };
     // title sign
     const sign = this.add
-      .rectangle(W / 2, L.sign, Math.min(540, W - 40), 140, 0x5a3a1e)
+      .rectangle(W / 2, L.sign, Math.min(540, W - 40), L.signH, 0x5a3a1e)
       .setStrokeStyle(6, 0x2c1a0b);
     const l1 = this.add
-      .text(W / 2, L.sign - 27, 'DUCK', {
+      .text(W / 2, L.sign - L.signH * 0.19, 'DUCK', {
         fontFamily: FONT,
         fontSize: '70px',
         fontStyle: 'bold',
@@ -84,7 +96,7 @@ class SplashScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     const l2 = this.add
-      .text(W / 2, L.sign + 33, 'DEFENSE', {
+      .text(W / 2, L.sign + L.signH * 0.235, 'DEFENSE', {
         fontFamily: FONT,
         fontSize: '52px',
         fontStyle: 'bold',
@@ -131,6 +143,9 @@ class SplashScene extends Phaser.Scene {
         }
       )
       .setOrigin(0.5);
+    // long names (a long twist, or a subreddit's own name for it) shrink to fit inside the banner instead of running off it
+    const titleMax = Math.min(580, W - 30) - 24;
+    for (let size = 22; bt.width > titleMax && size > 12; size--) bt.setFontSize(size);
     const bd = this.add
       .text(
         W / 2,
@@ -197,8 +212,11 @@ class SplashScene extends Phaser.Scene {
         showLeaderboard(this);
       }
     );
-    const snd = soundButton(this, W - 40, 40);
-    const locker = woodButton(this, 74, 40, 120, 44, 'Locker', () => {
+    // top bar: Locker and Hall on the left, sound on the right, pinned to the top of the screen
+    const bar = this.add.container(0, 0).setDepth(40); // under the menus' dimmed backdrop (depth 50), over everything else
+
+    const snd = soundButton(this, W - 34, TOP_BAR / 2);
+    const locker = woodButton(this, 72, TOP_BAR / 2, 120, 42, 'Locker', () => {
       SFX.click();
       journey.action('locker_opened');
       void STATUS.then((st) => {
@@ -212,11 +230,13 @@ class SplashScene extends Phaser.Scene {
           );
       });
     });
-    const hall = woodButton(this, 210, 40, 120, 44, 'Hall', () => {
+    const hall = woodButton(this, 204, TOP_BAR / 2, 120, 42, 'Hall', () => {
       SFX.click();
       journey.action('hall_opened');
       showHall(this);
     });
+    bar.add([locker, hall, snd]); // no backdrop: the buttons sit straight on the scene
+    this.bar = bar;
 
     this.ui = this.add.container(0, 0, [
       sign,
@@ -230,13 +250,15 @@ class SplashScene extends Phaser.Scene {
       how,
       levels,
       board,
-      snd,
-      locker,
-      hall,
     ]);
     const panelY = L.banner + L.bannerH / 2 + (PORTRAIT ? 96 : 54);
     void STATUS.then((st) => {
       if (!this.scene.isActive()) return;
+      if (st?.rival && mapById(st.rival.world)) {
+        // the player said "yes" to a score in the score thread: Play takes it on
+        this.rival = st.rival;
+        this.hint.setText(`Challenge ready: beat u/${st.rival.user} on ${mapById(st.rival.world)!.name}. Press PLAY!`).setColor('#ffd34d');
+      }
       if (st) this.communityPanel(st, panelY);
       else this.offlinePanel(panelY);
     });
@@ -251,7 +273,7 @@ class SplashScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (mouseReallyMoved(p)) world.setParallax(p.x / W - 0.5);
+      if (!p.wasTouch && mouseReallyMoved(p)) world.setParallax(p.x / W - 0.5); // a finger swiping past is not looking around
     });
     this.input.keyboard?.once('keydown-ENTER', () => this.play());
 
@@ -320,7 +342,7 @@ class SplashScene extends Phaser.Scene {
     const recap = yd
       ? champ
         ? `Yesterday: 🥇 u/${champ.username} ${championLine(champ)} on ${yd.map}  ·  ${fmtNum(yd.geese)} / ${fmtNum(yd.goal)} geese`
-        : `Yesterday on ${yd.map}: nobody defended the pond. Be today's champion!`
+        : `Yesterday on ${yd.map}: nobody defended the lemonade stand. Be today's champion!`
       : 'Every run today counts toward the goal.';
     const y2 = line(barY + 16, recap, 13, '#fff3d6');
     const s = st.streak;
@@ -371,6 +393,13 @@ class SplashScene extends Phaser.Scene {
    */
   private play(level?: MapDef) {
     if (this.going) return;
+    if (!level && this.rival) {
+      // start the accepted challenge: that world, with the challenge banner, then it is used up
+      level = mapById(this.rival.world);
+      setPendingRival({ ...this.rival });
+      void fetch('/api/rival/clear', { method: 'POST' }).catch(() => undefined);
+      this.rival = null;
+    }
     this.going = true;
     journey.start(); // explicit Play press, not page load
     setPendingLevel(level?.id ?? null); // the game page reads this (the expanded view has no query string)
@@ -414,15 +443,24 @@ class SplashScene extends Phaser.Scene {
   }
 }
 
+// Inline in the feed, a swipe over the title screen should scroll the feed, not get swallowed by the game (taps still work).
+const INLINE = isInline();
+if (INLINE) document.documentElement.classList.add('inline');
+
 const game = new Phaser.Game({
   type: Phaser.AUTO,
-  parent: 'game',
+  parent: HOST_ID,
   width: W,
   height: H,
   transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [SplashScene],
+  input: { touch: { capture: !INLINE } },
 });
+// Automated browser tests (tests/e2e) open the page with ?e2e and drive the game through this handle. Nothing else uses it.
+if (new URLSearchParams(window.location.search).has('e2e')) {
+  (window as unknown as { __duck: unknown }).__duck = { game, world };
+}
 game.events.once('ready', () => {
   const c = game.canvas.style;
   c.position = 'absolute';

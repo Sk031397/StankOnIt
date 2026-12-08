@@ -48,7 +48,7 @@ export type MapDef = {
   id: MapId;
   name: string;
   blurb: string;
-  /** Goose health multiplier: later levels are tougher (applied to daily and practice runs). */
+  /** Goose health multiplier: later levels are tougher (applied to daily and Levels runs). */
   hpMul: number;
   theme: Theme;
   /** One layout per round (ROUNDS of them). */

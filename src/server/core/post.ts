@@ -22,6 +22,7 @@ import {
   type Yesterday,
 } from '../../shared/community';
 import { keys } from './keys';
+import { notePost } from './cleanup';
 
 type T1 = `t1_${string}`;
 type T3 = `t3_${string}`;
@@ -126,6 +127,8 @@ export const createDailyPost = async (date = todayKey()) => {
   });
   await Promise.all([
     redis.set(keys.dailyPost(date), post.id),
+    redis.set(keys.postDate(post.id), date), // lets a deleted post free its date and its hall-of-fame entry
+    notePost(post.id), // so a removed account can be cleared from this post's records
     redis.hSet(keys.community(post.id), { goal: String(goal) }),
   ]);
   try {
@@ -134,7 +137,7 @@ export const createDailyPost = async (date = todayKey()) => {
     console.error(`Could not create score thread on ${post.id}:`, error); // retried on first share
   }
   // community features that must never stop the post from going up
-  await recordChampion(yesterday, date, settings.flair).catch((e) => console.error('Hall of fame error:', e));
+  await recordChampion(yesterday, date).catch((e) => console.error('Hall of fame error:', e));
   await openTwistVote(post.id, nextDay(date), identity?.alias).catch((e) => console.error('Twist vote error:', e));
   return { id: post.id, created: true };
 };
@@ -144,14 +147,14 @@ const nextDay = (date: string) => new Date(Date.parse(date + 'T00:00:00Z') + DAY
 
 /* ----- the moderators' settings for how their subreddit's posts look (see the "Customize" menu) ----- */
 
-export type IdentitySettings = { identity: PostIdentity | undefined; flair: boolean };
+export type IdentitySettings = { identity: PostIdentity | undefined };
 
 /** Read the saved settings. Posts copy what they need from here when they are made. */
 export async function loadIdentitySettings(): Promise<IdentitySettings> {
   const h = await redis.hGetAll(keys.identity);
   let alias: unknown;
   try { alias = h.alias ? JSON.parse(h.alias) : undefined; } catch { alias = undefined; }
-  return { identity: parseIdentity({ boss: h.boss, stand: h.stand, theme: h.theme, alias }), flair: h.flair === '1' };
+  return { identity: parseIdentity({ boss: h.boss, stand: h.stand, theme: h.theme, alias }) };
 }
 
 /* ----- the community votes on tomorrow's twist ----- */
@@ -190,8 +193,8 @@ async function resolveTwistVote(date: string): Promise<string | null> {
 
 /* ----- hall of fame ----- */
 
-/** Remember yesterday's champion once, and (if the moderators switched it on) give them a flair. */
-async function recordChampion(y: Yesterday | null, date: string, flair: boolean) {
+/** Remember yesterday's champion once, for the hall of fame. */
+async function recordChampion(y: Yesterday | null, date: string) {
   const champ = y?.champions[0];
   if (!y || !champ) return;
   const wonOn = prevDay(date);
@@ -200,13 +203,6 @@ async function recordChampion(y: Yesterday | null, date: string, flair: boolean)
     [wonOn]: JSON.stringify({ date: wonOn, day: y.day, map: y.map, twist: y.twist, players: y.players, ...champ }),
   });
   await redis.zIncrBy(keys.hofWins, champ.username, 1);
-  if (flair && context.subredditName) {
-    try {
-      await reddit.setUserFlair({ subredditName: context.subredditName, username: champ.username, text: 'Goose Slayer 🦆' });
-    } catch (error) {
-      console.error(`Could not set flair for u/${champ.username} (the app needs moderator flair permission):`, error);
-    }
-  }
 }
 
 /** Health of a player-made challenge boss: smaller than a daily's, since a challenge post starts with no crowd. */
@@ -237,6 +233,7 @@ export const createChallengePost = async (
     },
   });
   await redis.hSet(keys.community(post.id), { goal: String(CHALLENGE_GOAL) });
+  await notePost(post.id);
   try {
     await ensureScoreThread(post.id, scoreThreadText(null, sub, CHALLENGE_GOAL));
   } catch (error) {

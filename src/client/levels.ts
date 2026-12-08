@@ -16,7 +16,7 @@ import { WORLD_RULES } from '../shared/daily';
 
 /**
  * Levels menu: every map with its best round, locked maps say what unlocks them.
- * Unlocked maps can be played as practice (standard rules, no leaderboard).
+ * Unlocked maps can be played with standard rules; those runs count on the leaderboards too.
  */
 export function showLevels(
   s: Phaser.Scene,

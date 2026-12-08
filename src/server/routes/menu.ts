@@ -108,7 +108,7 @@ menu.post('/challenge', (c) =>
       form: {
         title: 'Create a Duck Defense challenge',
         description:
-          'A new post of the same game with its own leaderboard and community boss. Scores also count toward the all-time leaderboard. Challenges do not build daily streaks.',
+          'A new post of the same game with its own leaderboard and community boss. Scores also count toward the all-time leaderboard. Challenges do not build daily streaks. The post is titled with your username.',
         acceptLabel: 'Create post',
         fields: [
           {
@@ -126,12 +126,6 @@ menu.post('/challenge', (c) =>
             required: true,
             defaultValue: ['auto'],
             options: [{ label: 'Surprise me', value: 'auto' }, ...TWISTS.map((t) => ({ label: t.name, value: t.id }))],
-          },
-          {
-            type: 'string',
-            name: 'note',
-            label: 'Message to players (optional, 90 characters)',
-            helpText: 'Shown on the post splash screen.',
           },
         ],
       },
@@ -183,7 +177,7 @@ menu.post('/examples', async (c) => {
 });
 /** Moderator menu: how this subreddit's posts look. New posts copy these settings when they are made. */
 menu.post('/customize', async (c) => {
-  const { identity, flair } = await loadIdentitySettings();
+  const { identity } = await loadIdentitySettings();
   const alias = Object.entries(identity?.alias ?? {});
   const twistOptions = [{ label: 'None', value: 'none' }, ...TWISTS.map((t) => ({ label: t.name, value: t.id }))];
   const slot = (n: number) => {
@@ -205,7 +199,6 @@ menu.post('/customize', async (c) => {
           { type: 'string', name: 'boss', label: 'Community boss name (28 characters)', helpText: 'Default: a themed name. The weekly boss is named after your subreddit.', ...(identity?.boss ? { defaultValue: identity.boss } : {}) },
           { type: 'string', name: 'stand', label: 'Lemonade stand sign (26 characters)', helpText: `Default: r/${context.subredditName} Lemonade`, ...(identity?.stand ? { defaultValue: identity.stand } : {}) },
           { type: 'string', name: 'theme', label: 'A line players see on the title screen (80 characters)', ...(identity?.theme ? { defaultValue: identity.theme } : {}) },
-          { type: 'boolean', name: 'flair', label: 'Give each day\'s champion the flair "Goose Slayer"', helpText: 'Replaces their current flair here. The app needs moderator permission to set flair.', defaultValue: flair },
           ...slot(0),
           ...slot(1),
           ...slot(2),

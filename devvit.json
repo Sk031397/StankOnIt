@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "stank-on-it",
+  "name": "duckdefensegame",
   "post": {
     "dir": "dist/client",
     "entrypoints": {
@@ -23,7 +23,9 @@
     "reddit": {
       "enable": true,
       "scope": "user",
-      "asUser": ["SUBMIT_COMMENT"]
+      "asUser": [
+        "SUBMIT_COMMENT"
+      ]
     }
   },
   "menu": {
@@ -71,13 +73,20 @@
     "customizeLook": "/internal/forms/customize"
   },
   "triggers": {
-    "onAppInstall": "/internal/triggers/on-app-install"
+    "onAppInstall": "/internal/triggers/on-app-install",
+    "onPostDelete": "/internal/triggers/on-post-delete",
+    "onCommentDelete": "/internal/triggers/on-comment-delete",
+    "onCommentCreate": "/internal/triggers/on-comment-create"
   },
   "scheduler": {
     "tasks": {
-      "daily-stank-post": {
+      "daily-post": {
         "endpoint": "/internal/triggers/daily-post",
         "cron": "0 * * * *"
+      },
+      "account-cleanup": {
+        "endpoint": "/internal/triggers/account-cleanup",
+        "cron": "30 3 * * *"
       }
     }
   },
@@ -86,6 +95,6 @@
     "dev": "vite build --watch"
   },
   "dev": {
-    "subreddit": "stank_on_it_dev"
+    "subreddit": "duckdefensegame_dev"
   }
 }

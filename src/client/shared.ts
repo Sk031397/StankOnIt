@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { getWebViewMode } from '@devvit/web/client';
 import { DUCK_STATS, ROUNDS } from '../shared/balance';
 import { UNLOCK_ROUND } from '../shared/maps';
+import { resizeDecision } from '../shared/layout';
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -12,11 +13,45 @@ export type Rect = { x: number; y: number; w: number; h: number };
  * The long side stretches to the screen's aspect (within limits), so Phaser's FIT scaling
  * fills the screen edge to edge instead of letterboxing. The 3D view fills the screen behind it.
  */
-// Measure the game box itself: it already excludes the notch / home-bar safe areas.
-const box = document.getElementById('game')?.getBoundingClientRect();
+/** The page's container: #splash on the title screen, #game on the game page. Both are laid out the same way. */
+export const HOST_ID = document.getElementById('splash') ? 'splash' : 'game';
+export const hostEl = (): HTMLElement => document.getElementById(HOST_ID)!;
+
+// Measure the container itself: it already excludes the notch / home-bar safe areas.
+const box = document.getElementById(HOST_ID)?.getBoundingClientRect();
 const vw = box?.width || window.innerWidth,
   vh = box?.height || window.innerHeight;
 export const PORTRAIT = vh > vw;
+
+/**
+ * Pin the screen where it first appears. The CSS centres the container in the frame; once loaded, its position and size
+ * are fixed in pixels, so it never moves or rescales while the page scrolls or toolbars slide in and out. Only a real
+ * change of frame (rotating, expanding the post) centres it again (see relayoutOnRotate).
+ */
+const gameBox = document.getElementById(HOST_ID);
+const insetW = Math.max(0, window.innerWidth - vw),
+  insetH = Math.max(0, window.innerHeight - vh); // safe areas (notch, home bar) the box leaves out
+let pinned = { w: vw, h: vh };
+function pinAt(r: { left: number; top: number; width: number; height: number }, announce: boolean) {
+  pinned = { w: r.width, h: r.height };
+  if (!gameBox) return;
+  Object.assign(gameBox.style, {
+    margin: '0', right: 'auto', bottom: 'auto',
+    left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`,
+  });
+  // tell Phaser and the 3D scene the box changed (it is not a window resize, so they would not notice); our own
+  // handler sees the box already matches and leaves it alone
+  if (announce) window.dispatchEvent(new Event('resize'));
+}
+/** Let the CSS centre the box in the frame as it is now, then pin it there. */
+function recentre() {
+  if (!gameBox) return;
+  for (const p of ['margin', 'right', 'bottom', 'left', 'top', 'width', 'height'] as const) gameBox.style.removeProperty(p);
+  pinAt(gameBox.getBoundingClientRect(), true);
+}
+if (gameBox && box?.width && box.height) pinAt(box, false);
+
+
 const aspect = vw / Math.max(1, vh);
 const clamp = (v: number, lo: number, hi: number) =>
   Math.round(Math.min(hi, Math.max(lo, v)));
@@ -47,17 +82,17 @@ export function relayoutOnRotate(canReload: () => boolean) {
   window.addEventListener('resize', () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      const r = document.getElementById('game')?.getBoundingClientRect();
-      if (!r || !r.width || !r.height || !canReload()) return;
-      const was = vw / Math.max(1, vh),
-        now = r.width / r.height;
-      if (Math.abs(now - was) / was > 0.12) window.location.reload();
-    }, 300);
+      const now = { w: window.innerWidth - insetW, h: window.innerHeight - insetH };
+      if (now.w < 50 || now.h < 50) return;
+      const d = resizeDecision(pinned, now, canReload());
+      if (d === 'reload') window.location.reload();
+      else if (d === 'shrink' || d === 'refit') recentre(); // 'keep' leaves the screen exactly where it is
+    }, 250);
   });
   window
     .matchMedia('(orientation: portrait)')
     .addEventListener('change', () => {
-      const r = document.getElementById('game')?.getBoundingClientRect();
+      const r = document.getElementById(HOST_ID)?.getBoundingClientRect();
       const nowPortrait =
         (r?.height || window.innerHeight) > (r?.width || window.innerWidth);
       if (nowPortrait !== PORTRAIT && canReload()) window.location.reload();
@@ -95,7 +130,7 @@ export const pendingLevel = (): string | null => {
  */
 let lastScreen = { x: NaN, y: NaN };
 export function mouseReallyMoved(p: Phaser.Input.Pointer): boolean {
-  if (p.wasTouch) return true;
+  if (p.wasTouch) return true; // callers that only want the mouse check wasTouch themselves
   const e = p.event as Partial<MouseEvent> | undefined;
   if (typeof e?.screenX !== 'number' || typeof e.screenY !== 'number') return true;
   const moved = e.screenX !== lastScreen.x || e.screenY !== lastScreen.y;
@@ -107,6 +142,17 @@ export function mouseReallyMoved(p: Phaser.Input.Pointer): boolean {
 export function isInline(): boolean {
   try { return getWebViewMode() === 'inline'; } catch { return false; }
 }
+/** A leaderboard score the player chose to take on: who set it, what it was, and the world it was set in. */
+export type Rival = { user: string; round: number; kills: number; won: boolean; lives: number; world: string };
+const RIVAL_KEY = 'duck_pending_rival';
+export const setPendingRival = (r: Rival | null) => Store.set(RIVAL_KEY, r ? { ...r, at: Date.now() } : null);
+/** The rival picked on the leaderboard in the last 10 minutes for this world, once: reading it clears it. */
+export function takePendingRival(world: string): Rival | null {
+  const v = Store.get<(Rival & { at: number }) | null>(RIVAL_KEY, null);
+  Store.set(RIVAL_KEY, null);
+  return v && v.world === world && Date.now() - v.at < 10 * 60_000 ? v : null;
+}
+
 /** Touch devices get "tap" wording and no hover-only hints. */
 export const TOUCH = window.matchMedia('(pointer: coarse)').matches;
 export const FONT = '"Trebuchet MS", system-ui, sans-serif';
@@ -233,6 +279,11 @@ export const SFX = {
     this.tone(420, 0.12, 'sawtooth', 0.07, -120);
     setTimeout(() => this.tone(360, 0.16, 'sawtooth', 0.07, -100), 150);
   },
+  /** The Blast duck going off. */
+  boom() {
+    this.tone(90, 0.35, 'sawtooth', 0.09, -40);
+    this.tone(220, 0.15, 'square', 0.05, -160);
+  },
   bossHit() {
     this.tone(120, 0.12, 'square', 0.06, -50);
   },
@@ -277,19 +328,21 @@ export function soundButton(s: Phaser.Scene, x: number, y: number) {
 
 /* ---------- how to play / leaderboard ---------- */
 export const HOWTO =
-  '1. Pick a duck, then tap the grass to place it.\n' +
-  '2. Press Start to send the geese. Each pop earns 🪙.\n' +
-  '3. Geese come through the gate and attack the lemonade stand: each one that reaches it costs a life (a boss costs 5) and breaks a piece. Repair it between rounds.\n' +
-  '4. Tap a duck to upgrade it (Lv 3 max, heals it), sell it, or move it (free, between rounds). Geese peck ducks near the path, and a duck at 0 health is lost, no refund.\n' +
+  '1. Pick a duck, then tap the grass to place it (not on the road).\n' +
+  '2. Press Start. Geese come through the gate and head for the lemonade stand. Each pop earns 🪙.\n' +
+  '3. Each goose that reaches the stand costs a life (a boss costs 5) and breaks a piece. Repair it between rounds.\n' +
+  '4. Tap a duck to upgrade it (Lv 3 max, also heals it), sell it, or move it for free between rounds.\n' +
   `5. Survive ${ROUNDS} rounds. Reaching round ${UNLOCK_ROUND} unlocks a new level.\n\n` +
-  'Runner geese are fast but fragile. Armored geese take half a point less from every hit, so Bread and Laser handle them best.\n\n' +
-  'Play the daily on consecutive days for a 🔥 streak: it unlocks party hats, crowns and golden ducks.';
-
+  '💥 Blast: in a round, tap a duck and press 💥 to hit every goose in its range (recharges in 15s).\n' +
+  '🛡 Shield: tap a duck and press 🛡 for a bubble that takes pecks first (120 coins, or free from power-up geese).\n' +
+  'Geese peck ducks near the road; a duck at 0 health is lost.\n\n' +
+  'Runners are fast but fragile. Armored geese shrug off weak hits: Bread and Laser handle them best.\n' +
+  'Play the daily on back-to-back days for a 🔥 streak and new outfits.';
 export type Score = { name: string; round: number; kills: number };
 
 export function boardLines(): string {
   const s = Store.get<Score[]>('duck_scores', []);
-  if (!s.length) return 'No scores yet.\nGo defend the pond!';
+  if (!s.length) return 'No scores yet.\nGo defend the lemonade stand!';
   return s
     .map(
       (r, i) =>
@@ -342,6 +395,14 @@ export function modal(
       wordWrap: { width: MODAL.w - 60 },
     })
     .setOrigin(0.5);
+  // fit the text between the title and the Close button: shrink it (and its line gaps) until it fits, and centre it there
+  const areaTop = H / 2 - MODAL.h / 2 + 72,
+    areaBottom = H / 2 + MODAL.h / 2 - 74;
+  for (let size = parseInt(String(body.style.fontSize), 10); body.height > areaBottom - areaTop && size > 11; size--) {
+    body.setFontSize(size);
+    body.setLineSpacing(Math.max(2, Math.round(size * 0.35)));
+  }
+  if (text) body.setY((areaTop + areaBottom) / 2);
   const close = woodButton(
     s,
     W / 2,

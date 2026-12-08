@@ -87,12 +87,15 @@ export class World {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.domElement.style.cssText =
-      'position:absolute;left:0;top:0;width:100%;height:100%;z-index:1';
-    host.appendChild(this.renderer.domElement);
+    // The 3D scene is not kept inside the pinned box: it covers the whole frame and a quarter of its height more below,
+    // so when the frame grows (toolbars sliding away) the new space shows more of the world instead of a flat strip.
+    // The island itself stays put: its position comes from the pinned box (see screen()), not from the canvas size.
+    this.renderer.domElement.id = 'world';
+    document.body.appendChild(this.renderer.domElement);
 
     const sc = this.scene;
     sc.background = new THREE.Color(T.sky);
+    document.body.style.background = '#' + T.sky.toString(16).padStart(6, '0'); // any strip beside the game box matches the sky
     sc.fog = new THREE.Fog(T.sky, T.fog[0], T.fog[1]);
     sc.add(new THREE.HemisphereLight(T.hemi[0], T.hemi[1], T.hemi[2]));
     const sun = new THREE.DirectionalLight(T.sun[0], T.sun[1]);
@@ -645,20 +648,20 @@ export class World {
     this.ducks.forEach((d) => this.dress(d));
   }
 
-  /** Party hat, crown, halo, Snoo antenna or golden body, on the ducks that wear the player's outfit. */
+  /** Party hat, crown, halo, comet sparkle or golden body, on the ducks that wear the player's outfit. */
   private dress(g: THREE.Group) {
     const old = g.getObjectByName('cosmetic');
     if (old) g.remove(old);
     const wears = this.mainDuck === 'all' || g.userData.kind === this.mainDuck;
     const outfit: Cosmetic = wears ? this.cosmetic : 'none';
     const gold = outfit === 'gold',
-      snoo = outfit === 'snoo';
+      comet = outfit === 'comet';
     const body = g.userData.body as THREE.Mesh[] | undefined;
     body?.forEach((m) => {
       const mat = m.material as THREE.MeshStandardMaterial;
       g.userData.baseColor ??= mat.color.getHex();
       mat.color.setHex(
-        gold ? 0xffc93c : snoo ? 0xffffff : g.userData.baseColor
+        gold ? 0xffc93c : comet ? 0xd6ecff : g.userData.baseColor
       );
       mat.metalness = gold ? 0.75 : 0;
       mat.roughness = gold ? 0.3 : 0.8;
@@ -704,27 +707,19 @@ export class World {
         );
       }
       g.add(crown);
-    } else if (snoo) {
-      // Reddit's Snoo: white body, orange antenna ball and orange eyes
+    } else if (comet) {
+      // a pale, icy body, a golden sparkle above the head and a short tail of glowing beads
       const s = new THREE.Group();
       s.name = 'cosmetic';
-      s.position.set(0, 1.02, 0.28);
-      const orange = M(0xff4500);
-      s.add(
-        mk(
-          new THREE.CylinderGeometry(0.015, 0.015, 0.2, 6),
-          M(0xdddddd),
-          0,
-          0.1,
-          0
-        )
+      const gold = new THREE.MeshBasicMaterial({ color: 0xffe14d });
+      const top = mk(new THREE.ConeGeometry(0.07, 0.2, 4), gold, 0, 1.3, 0.28);
+      const bottom = mk(new THREE.ConeGeometry(0.07, 0.2, 4), gold, 0, 1.1, 0.28);
+      bottom.rotation.x = Math.PI;
+      s.add(top, bottom);
+      [0.14, 0.11, 0.08].forEach((r, i) =>
+        s.add(mk(new THREE.SphereGeometry(r, 10, 8), new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.85 - i * 0.2 }), 0, 0.5, -0.6 - i * 0.28))
       );
-      s.add(mk(new THREE.SphereGeometry(0.06, 10, 8), orange, 0.04, 0.22, 0));
-      [-0.09, 0.09].forEach((x) =>
-        s.add(mk(new THREE.SphereGeometry(0.045, 8, 6), orange, x, -0.14, 0.17))
-      );
-      g.add(s);
-    } else if (outfit === 'halo') {
+      g.add(s);    } else if (outfit === 'halo') {
       const halo = mk(
         new THREE.TorusGeometry(0.16, 0.025, 8, 24),
         M(0xffe14d, { metalness: 0.6, roughness: 0.3 }),
@@ -793,6 +788,57 @@ export class World {
     this.ducks.add(g);
     this.dress(g);
     return g;
+  }
+  /* ----- the Blast duck's shockwave ----- */
+  private waves: { m: THREE.Mesh; r: number; t: number }[] = [];
+
+  /** A ring of fire that sweeps out to the blast's range (in map pixels), with a flash of sparks at the duck. */
+  blastWave(at: THREE.Vector3, rangePx: number) {
+    const m = mk(
+      new THREE.RingGeometry(0.85, 1, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+      at.x, 0.15, at.z
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.scale.setScalar(0.1);
+    this.dyn.add(m);
+    this.waves.push({ m, r: rangePx / S, t: 0 });
+    this.featherBurst(new THREE.Vector3(at.x, 0.9, at.z), 10, 0xffb03a);
+  }
+
+  private updateWaves(dt: number) {
+    this.waves = this.waves.filter((w) => {
+      w.t += dt / 380;
+      const f = Math.min(1, w.t);
+      w.m.scale.setScalar(Math.max(0.1, w.r * f));
+      (w.m.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - f);
+      if (f < 1) return true;
+      this.dyn.remove(w.m);
+      w.m.geometry.dispose();
+      (w.m.material as THREE.Material).dispose();
+      return false;
+    });
+  }
+
+  /* ----- duck shields ----- */
+
+  /** Show or hide a duck's shield bubble. `frac` is how much shield is left (0..1): the bubble fades as it wears down. */
+  setDuckShield(duck: THREE.Group, frac: number) {
+    let bubble = duck.getObjectByName('shield') as THREE.Mesh | undefined;
+    if (frac <= 0) {
+      if (bubble) duck.remove(bubble);
+      return;
+    }
+    if (!bubble) {
+      bubble = mk(
+        new THREE.SphereGeometry(0.7, 20, 14),
+        new THREE.MeshBasicMaterial({ color: 0x5aa8ff, transparent: true, opacity: 0.35, depthWrite: false }),
+        0, 0.6, 0.05
+      );
+      bubble.name = 'shield';
+      duck.add(bubble);
+    }
+    (bubble.material as THREE.MeshBasicMaterial).opacity = 0.12 + 0.28 * Math.min(1, frac);
   }
 
   /** Goose model. Runners are small and brown; armored geese are steel grey with a helmet. */
@@ -1387,6 +1433,7 @@ export class World {
     this.feathers = [];
     this.shakeLeft = 0;
     this.marchers = [];
+    this.waves = [];
     this.cheerStand(false);
   }
 
@@ -1490,14 +1537,31 @@ export class World {
   }
 
   /* ----- picking & range ring ----- */
+  /**
+   * Where things are on screen: the 3D canvas size (cw, ch, from the frame's top-left corner) and how Phaser's design
+   * coordinates land on it (design x -> canvas x is ox + x * k). Phaser scales the design to FIT the pinned box and
+   * centres it there, so this follows the box, not the canvas: a bigger canvas only adds world around the edges.
+   */
+  private screen() {
+    const box = this.host.getBoundingClientRect(),
+      hw = box.width || window.innerWidth,
+      hh = box.height || window.innerHeight,
+      k = Math.min(hw / W, hh / H);
+    return {
+      cw: Math.max(1, Math.round(window.innerWidth)),
+      ch: Math.max(1, Math.round(window.innerHeight * 1.25)),
+      ox: box.left + (hw - W * k) / 2,
+      oy: box.top + (hh - H * k) / 2,
+      k,
+    };
+  }
+
   pick(px: number, py: number) {
-    const hw = this.host.clientWidth,
-      hh = this.host.clientHeight,
-      k = Math.min(hw / W, hh / H); // Phaser FIT letterbox
-    const sx = (hw - W * k) / 2 + px * k,
-      sy = (hh - H * k) / 2 + py * k;
+    const { cw, ch, ox, oy, k } = this.screen();
+    const sx = ox + px * k,
+      sy = oy + py * k;
     this.ray.setFromCamera(
-      new THREE.Vector2((sx / hw) * 2 - 1, -((sy / hh) * 2 - 1)),
+      new THREE.Vector2((sx / cw) * 2 - 1, -((sy / ch) * 2 - 1)),
       this.cam
     );
     const v = new THREE.Vector3();
@@ -1507,13 +1571,11 @@ export class World {
   }
   /** A world point's position in Phaser design coordinates (inverse of pick), e.g. to point a hint at it. */
   toScreen(v: THREE.Vector3) {
-    const hw = this.host.clientWidth,
-      hh = this.host.clientHeight,
-      k = Math.min(hw / W, hh / H);
+    const { cw, ch, ox, oy, k } = this.screen();
     const p = v.clone().project(this.cam);
-    const sx = ((p.x + 1) / 2) * hw,
-      sy = ((1 - p.y) / 2) * hh;
-    return { x: (sx - (hw - W * k) / 2) / k, y: (sy - (hh - H * k) / 2) / k };
+    const sx = ((p.x + 1) / 2) * cw,
+      sy = ((1 - p.y) / 2) * ch;
+    return { x: (sx - ox) / k, y: (sy - oy) / k };
   }
   showRing(v: THREE.Vector3, radiusPx: number, ok: boolean) {
     this.ring.visible = true;
@@ -1589,15 +1651,13 @@ export class World {
   }
 
   private resize() {
-    const w = this.host.clientWidth,
-      h = this.host.clientHeight;
+    const { cw: w, ch: h, ox, oy, k } = this.screen();
     if (!w || !h) return;
-    this.renderer.setSize(w, h, false);
-    // where the region lands on screen, matching Phaser's FIT scaling and centring
-    const k = Math.min(w / W, h / H),
-      r = this.region;
-    const rx = (w - W * k) / 2 + r.x * k,
-      ry = (h - H * k) / 2 + r.y * k,
+    this.renderer.setSize(w, h, true); // also sets the canvas's CSS size
+    // where the region lands on screen, matching Phaser's FIT scaling and centring inside the pinned box
+    const r = this.region;
+    const rx = ox + r.x * k,
+      ry = oy + r.y * k,
       rw = r.w * k,
       rh = r.h * k;
     // Field of view: 40 deg tall for an 800x540 region; widen it for narrower regions so the island still fits
@@ -1643,6 +1703,7 @@ export class World {
     this.cam.lookAt(0, c.ly, 0);
     this.updateFeathers(dt);
     this.updateDuckFlash(dt);
+    this.updateWaves(dt);
     this.updateMarch(dt, t);
     this.anims.forEach((a) => a(dt, t));
     this.renderer.render(this.scene, this.cam);

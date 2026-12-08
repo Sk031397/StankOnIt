@@ -16,8 +16,11 @@ import {
   soundButton,
   SFX,
   lastGesture,
+  takePendingRival,
   mouseReallyMoved,
   isInline,
+  hostEl,
+  HOST_ID,
   type Rect,
 } from './shared';
 import { World, w2, PROJECTILE_COLORS } from './world';
@@ -31,8 +34,9 @@ import {
   saveLocal,
   fmtRun,
 } from './leaderboard';
+import { encodeScore } from '../shared/api';
 import { journey } from './telemetry';
-import { bestRound, recordRun } from './progress';
+import { recordRun } from './progress';
 import { Minimap } from './minimap';
 import { Hint, tutorialDone, finishTutorial, type Point } from './tutorial';
 import { fetchStatus, cachedLook, rememberLook } from './status';
@@ -55,6 +59,10 @@ import {
   leakCost,
   isBossRound,
   duckMaxHp,
+  shieldHp,
+  SHIELD,
+  BLAST,
+  blastDamage,
   peckDps,
   POWER,
   POWER_TUNE,
@@ -65,11 +73,28 @@ import {
 // Today's challenge (or this post's day): one rule twist plus a seeded wave mix
 const CH = currentChallenge(),
   R = CH.rules;
-const PRACTICE = CH.mode === 'practice';
-const MODE_LABEL = PRACTICE
-  ? `Practice · ${CH.map.name}`
+/** A run started from the Levels menu: standard rules on the chosen world. It still counts on the leaderboards. */
+const LEVEL_RUN = CH.mode === 'practice';
+const MODE_LABEL = LEVEL_RUN
+  ? `Levels · ${CH.map.name}`
   : `${challengeTag(CH)} · ${CH.map.name} · ${CH.twist.name}`;
-const cost = (k: DuckKey) => duckCost(k, R);
+/** A leaderboard score the player chose to take on (Play their world), if they came here that way. */
+const RIVAL = LEVEL_RUN ? takePendingRival(CH.map.id) : null;
+const rivalLine = (r: { round: number; kills: number; won: boolean; lives: number }) =>
+  r.won ? `won with ${r.lives} ${r.lives === 1 ? 'life' : 'lives'} left, ${r.kills} geese` : `round ${r.round} · ${r.kills} geese`;
+/** How this run compares with the rival's score, ranked the same way as the leaderboard. */
+function vsRival(me: { round: number; kills: number; won: boolean; lives: number }) {
+  if (!RIVAL) return '';
+  const a = encodeScore(me), b = encodeScore(RIVAL);
+  if (a > b) return `🏆 You beat u/${RIVAL.user}!`;
+  if (a === b) return `You're level with u/${RIVAL.user}.`;
+  return !me.won && !RIVAL.won && me.round === RIVAL.round
+    ? `u/${RIVAL.user} still leads by ${RIVAL.kills - me.kills} geese.`
+    : `u/${RIVAL.user} still leads (${rivalLine(RIVAL)}).`;
+}
+
+/** A new id for each run, sent with every save of it, so the server counts its geese toward the boss only once. */
+const newRunId = () => Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, 'x').padEnd(10, 'x');const cost = (k: DuckKey) => duckCost(k, R);
 const banned = (k: DuckKey) => R.banned.includes(k);
 
 type DuckKey = keyof typeof DUCKS;
@@ -101,6 +126,8 @@ type Tower = {
   spent: number; // upgrade level (1..MAX_LV) and coins put in, for the sell refund
   hp: number; // health; geese peck ducks beside the path, and at 0 the duck is gone for good
   displaced?: boolean | undefined; // the new map's road, pond or stand covers it: move it, or it is refunded at Start
+  shield: number; // what is left of the duck's shield bubble: it soaks up pecks before the duck's own health
+  blastCool?: number; // game time (ms) until this duck can blast again
 };
 /** How a run stood just before a round began: enough to play that round over after failing it. */
 type Snapshot = {
@@ -109,7 +136,9 @@ type Snapshot = {
   lives: number;
   kills: number;
   ducksPlaced: number;
-  towers: { x: number; y: number; key: DuckKey; lv: number; spent: number; hp: number }[];
+  towers: { x: number; y: number; key: DuckKey; lv: number; spent: number; hp: number; shield: number }[];
+  shieldCharges: number;
+  runId: string;
 };
 type Shot = {
   m: THREE.Object3D;
@@ -126,7 +155,7 @@ const refund = (tw: Tower) => sellValue(tw.spent);
 const sizeOf = (lv: number) => 1 + 0.12 * (lv - 1);
 
 // 3D world lives in its own canvas under Phaser's transparent canvas
-const world = new World(document.getElementById('game')!, CH.map, standForPost());
+const world = new World(hostEl(), CH.map, standForPost());
 world.setRegion(MAP); // keep the island inside the map area, clear of the HUD
 world.setLoadout(cachedLook());
 void fetchStatus().then((st) => {
@@ -149,31 +178,37 @@ const HUD = PORTRAIT
       sound: { x: 496, y: PANEL.y + 195 },
       pause: { x: W - 170, y: 30, w: 92, h: 40 },
       speed: { x: W - 66, y: 30, w: 92, h: 40 },
+      save: { x: W - 170, y: 74, w: 92, h: 34 },
+      share: { x: W - 66, y: 74, w: 92, h: 34 },
     }
   : {
       card: (i: number) => ({
-        x: PANEL.x + 42 + (i % 2) * 76,
-        y: 160 + Math.floor(i / 2) * 110,
+        x: PANEL.x + 42 + (i % 2) * 76, // two columns, two rows
+        y: 150 + Math.floor(i / 2) * 104,
       }),
       cardW: 68,
       cardH: 96,
-      view: { x: PANEL.x + 80, y: 395, w: 140, h: 40 },
-      start: { x: PANEL.x + 80, y: 460, w: 140, h: 48 },
-      home: { x: PANEL.x + 32, y: 510, w: 44, h: 30 },
-      sound: { x: PANEL.x + 128, y: 510 },
-      pause: { x: PANEL.x + 42, y: 350, w: 68, h: 34 },
-      speed: { x: PANEL.x + 118, y: 350, w: 68, h: 34 },
+      view: { x: PANEL.x + 80, y: 428, w: 140, h: 36 },
+      start: { x: PANEL.x + 80, y: 474, w: 140, h: 44 },
+      home: { x: PANEL.x + 32, y: 518, w: 44, h: 28 },
+      sound: { x: PANEL.x + 128, y: 518 },
+      pause: { x: PANEL.x + 42, y: 388, w: 68, h: 32 },
+      speed: { x: PANEL.x + 118, y: 388, w: 68, h: 32 },
+      save: { x: PANEL.x + 40, y: 342, w: 72, h: 28 },
+      share: { x: PANEL.x + 120, y: 342, w: 72, h: 28 },
     };
 
 /** The bar that opens when a placed duck is tapped: upgrade / sell / close, along the bottom of the map. */
 const BAR = (() => {
-  const w = Math.min(MAP.w - 20, 540),
+  const w = Math.min(MAP.w - 20, PORTRAIT ? 540 : 600),
     h = PORTRAIT ? 118 : 98;
   const btn = PORTRAIT
-    ? { up: 132, sell: 120, move: 104, close: 52, h: 46 }
-    : { up: 124, sell: 106, move: 96, close: 44, h: 38 };
+    ? { up: 92, sell: 106, move: 70, shield: 78, blast: 80, close: 38, h: 38 } // smaller text (38px buttons) so all six fit
+    : { up: 108, sell: 100, move: 80, shield: 84, blast: 92, close: 42, h: 38 };
   const close = w / 2 - btn.close / 2 - 10,
-    sell = close - btn.close / 2 - 8 - btn.sell / 2,
+    blast = close - btn.close / 2 - 8 - btn.blast / 2,
+    shield = blast - btn.blast / 2 - 8 - btn.shield / 2,
+    sell = shield - btn.shield / 2 - 8 - btn.sell / 2,
     move = sell - btn.sell / 2 - 8 - btn.move / 2,
     up = move - btn.move / 2 - 8 - btn.up / 2;
   const rect: Rect = {
@@ -182,7 +217,7 @@ const BAR = (() => {
     w,
     h,
   };
-  return { w, h, btn, x: { close, sell, move, up }, rect };
+  return { w, h, btn, x: { close, blast, shield, sell, move, up }, rect };
 })();
 
 /** Minimap in the map's top-right corner (island aspect 840:580). Portrait drops it below the labels. */
@@ -204,6 +239,17 @@ const NEW_KIND_MSG: Partial<Record<GooseKind, string>> = {
   armored:
     'Armored geese! Every hit does half a point less. Bread and Laser punch through.',
 };
+
+/** Back to the title screen: on Reddit's full-screen view, close it back to the post; otherwise load the title page. */
+function goHome() {
+  const g = lastGesture();
+  try {
+    if (g && getWebViewMode() === 'expanded') return exitExpandedMode(g);
+  } catch {
+    /* fall through to the page link */
+  }
+  window.location.href = 'splash.html';
+}
 
 /* ================= GameScene (rules + HUD) ================= */
 class GameScene extends Phaser.Scene {
@@ -244,11 +290,18 @@ class GameScene extends Phaser.Scene {
   private barUp!: Phaser.GameObjects.Container;
   private barSell!: Phaser.GameObjects.Container;
   private barMove!: Phaser.GameObjects.Container;
+  private barShield!: Phaser.GameObjects.Container;
+  private barBlast!: Phaser.GameObjects.Container;
   private mini!: Minimap;
   private hint!: Hint;
   private tut: TutStep = 'off';
   private tipSpot: { x: number; y: number; v: THREE.Vector3 } | null = null;
   private checkpoint: Snapshot | null = null; // the state when the current round began (for "retry round")
+  private shieldCharges = 0; // free shields, earned by popping geese that carry a power-up
+  private runId = newRunId(); // the same for every save of this run (and its retries)
+  private saving = false;
+  /** Most geese one Blast has hit this run. Read by the browser tests. */
+  blastBest = 0;
   private roundDamage = 0; // lives the stand lost in the round that is running
   private repairable = 0; // lives of last round's damage that can still be repaired (until the next Start)
   private repairBtn!: Phaser.GameObjects.Container;
@@ -285,6 +338,10 @@ class GameScene extends Phaser.Scene {
     this.paused = false;
     this.roundDamage = 0;
     this.repairable = 0;
+    this.shieldCharges = 0;
+    this.blastBest = 0;
+    this.runId = newRunId();
+    this.saving = false;
     this.speed = 1;
     world.clearDynamic();
     world.hideRing();
@@ -315,13 +372,6 @@ class GameScene extends Phaser.Scene {
       color: '#fff3d6',
       lineSpacing: 6,
     });
-    if (!PORTRAIT)
-      this.add.text(PANEL.x + 16, 80, 'Ducks', {
-        fontFamily: FONT,
-        fontSize: '26px',
-        fontStyle: 'bold',
-        color: '#fff3d6',
-      });
 
     (Object.keys(DUCKS) as DuckKey[]).forEach((k, i) => {
       const d = DUCKS[k],
@@ -399,13 +449,7 @@ class GameScene extends Phaser.Scene {
       '⌂',
       () => {
         journey.quit();
-        const g = lastGesture(); // expanded on Reddit: close back to the post; otherwise load the splash page
-        try {
-          if (g && getWebViewMode() === 'expanded') return exitExpandedMode(g);
-        } catch {
-          /* fall through to the page link */
-        }
-        window.location.href = 'splash.html';
+        goHome();
       }
     );
     soundButton(this, HUD.sound.x, HUD.sound.y);
@@ -452,6 +496,9 @@ class GameScene extends Phaser.Scene {
         (speedBtn.list[1] as Phaser.GameObjects.Text).setText(this.speed + 'x');
       }
     );
+    // save the run so far to the leaderboards, or comment it, at any point in any round
+    woodButton(this, HUD.save.x, HUD.save.y, HUD.save.w, HUD.save.h, PORTRAIT ? 'Save score' : 'Save', () => void this.saveScore());
+    woodButton(this, HUD.share.x, HUD.share.y, HUD.share.w, HUD.share.h, 'Comment', () => void this.commentScore());
     // "Repair" floats beside the lemonade stand between rounds, for as long as last round's damage can still be fixed
     this.repairBtn = woodButton(this, 0, 0, 230, 42, 'Repair', () => this.repairStand())
       .setDepth(25)
@@ -549,6 +596,8 @@ class GameScene extends Phaser.Scene {
         `${CH.map.name} · ${CH.map.layouts[data.snapshot.round]?.name ?? ''}`,
         'Your coins, ducks and the stand are back as they were before this round. Change your defence, then press Start.'
       );
+    } else if (RIVAL) {
+      this.showRoundIntro(`CHALLENGE: BEAT u/${RIVAL.user}`, ` · ${rivalLine(RIVAL)}`, `u/${RIVAL.user} got this far. Can you beat it? Tap to start placing ducks.`);
     } else if (tutorialDone()) {
       const first = CH.map.layouts[0]?.name ?? '';
       this.showRoundIntro(
@@ -568,6 +617,8 @@ class GameScene extends Phaser.Scene {
     this.coins = s.coins;
     this.lives = s.lives;
     this.kills = s.kills;
+    this.shieldCharges = s.shieldCharges;
+    this.runId = s.runId; // a retry is the same run: its geese were already counted
     this.ducksPlaced = s.ducksPlaced;
     world.setLayout(s.round); // layout index = rounds already finished
     this.mini.setMap(world.pathMap(), world.pond, world.gateMap(), world.standMap());
@@ -579,7 +630,8 @@ class GameScene extends Phaser.Scene {
       world.setDuckLevel(m, t.lv);
       m.scale.setScalar(sizeOf(t.lv));
       world.setDuckHealth(m, t.hp / duckMaxHp(t.key, t.lv));
-      this.towers.push({ x: t.x, y: t.y, d: DUCKS[t.key], key: t.key, m, cool: 0, kick: 0, lv: t.lv, spent: t.spent, hp: t.hp });
+      this.towers.push({ x: t.x, y: t.y, d: DUCKS[t.key], key: t.key, m, cool: 0, kick: 0, lv: t.lv, spent: t.spent, hp: t.hp, shield: t.shield });
+      world.setDuckShield(m, t.shield / shieldHp(t.key, t.lv));
     });
     canRelayout = false;
     this.msg.setText(`${CH.map.layouts[s.round]?.name ?? 'The map'}: ${this.preview()}`);
@@ -696,11 +748,17 @@ class GameScene extends Phaser.Scene {
     this.barMove = woodButton(this, x.move, by, btn.move, btn.h, 'Move', () =>
       this.startMove()
     );
+    this.barShield = woodButton(this, x.shield, by, btn.shield, btn.h, '🛡', () =>
+      this.buyShield()
+    );
     const close = woodButton(this, x.close, by, btn.close, btn.h, '✕', () => {
       SFX.click();
       this.selectTower(null);
     });
-    this.bar.add([bg, this.barLabel, this.barUp, this.barSell, this.barMove, close]);
+    this.barBlast = woodButton(this, x.blast, by, btn.blast, btn.h, '💥', () =>
+      this.blastNow()
+    );
+    this.bar.add([bg, this.barLabel, this.barUp, this.barSell, this.barMove, this.barShield, this.barBlast, close]);
   }
 
   private overBar(p: Phaser.Input.Pointer) {
@@ -719,13 +777,19 @@ class GameScene extends Phaser.Scene {
     const s = stats(tw),
       up = upCost(tw);
     this.barLabel.setText(
-      `${tw.d.e} ${tw.d.n} Lv ${tw.lv}\nDmg ${s.dmg} · Rng ${Math.round(s.r)} · HP ${Math.ceil(tw.hp)}/${duckMaxHp(tw.key, tw.lv)}`
+      `${tw.d.e} ${tw.d.n} Lv ${tw.lv}\nDmg ${s.dmg} · Rng ${Math.round(s.r)} · HP ${Math.ceil(tw.hp)}/${duckMaxHp(tw.key, tw.lv)}${tw.shield > 0 ? ` · 🛡 ${Math.ceil(tw.shield)}` : ''}`
     );
     (this.barUp.list[1] as Phaser.GameObjects.Text).setText(
       up === null ? 'Max Lv' : 'Up 🪙' + up
     );
     this.barUp.setAlpha(up !== null && this.coins >= up ? 1 : 0.55);
     this.barMove.setAlpha(this.running ? 0.55 : 1); // ducks only move between rounds
+    const shieldFull = tw.shield >= shieldHp(tw.key, tw.lv) - 0.01;
+    (this.barShield.list[1] as Phaser.GameObjects.Text).setText(this.shieldCharges > 0 ? '🛡 Free' : `🛡 ${SHIELD.cost}`);
+    const cool = tw.blastCool ?? 0;
+    (this.barBlast.list[1] as Phaser.GameObjects.Text).setText(cool > 0 ? `💥 ${Math.ceil(cool / 1000)}s` : '💥 Blast');
+    this.barBlast.setAlpha(this.running && cool <= 0 ? 1 : 0.55);
+    this.barShield.setAlpha(!shieldFull && (this.shieldCharges > 0 || this.coins >= SHIELD.cost) ? 1 : 0.55);
     (this.barSell.list[1] as Phaser.GameObjects.Text).setText(
       'Sell 🪙' + refund(tw)
     );
@@ -803,6 +867,138 @@ class GameScene extends Phaser.Scene {
     return (
       ((x - p.x) / (p.rx + pad)) ** 2 + ((y - p.y) / (p.ry + pad)) ** 2 < 1
     );
+  }
+
+  /**
+   * Damage a goose (a shot landing, or caught in a blast). Its shield power-up soaks damage first. A goose that carried a
+   * power-up drops a free shield charge for the player's ducks when it pops.
+   */
+  private hitGoose(e: Enemy, dmg: number) {
+    if (e.dead) return;
+    let dealt = hitDamage(dmg, e.kind);
+    if (e.shield > 0) {
+      const soak = Math.min(e.shield, dealt);
+      e.shield -= soak;
+      dealt -= soak;
+      if (e.shield <= 0) {
+        world.clearPowerMark(e.m);
+        SFX.tone(900, 0.1, 'triangle', 0.05, -500);
+      }
+    }
+    e.hp -= dealt;
+    if (e.boss) {
+      SFX.bossHit();
+      world.shake(0.05, 140);
+    }
+    e.bar.scale.x = Math.max(0.001, (0.66 * e.hp) / e.max);
+    if (e.hp > 0) return;
+    e.dead = true;
+    this.kills++;
+    SFX.pop();
+    world.featherBurst(e.m.position, e.boss ? 30 : 9);
+    if (e.boss) world.shake(0.16, 450);
+    this.coins += popReward(e.kind, !!e.boss, R);
+    if (e.power) {
+      this.shieldCharges++;
+      this.floatText(e.m.position, '+🛡');
+      if (this.shieldCharges === 1) this.msg.setText(`Free shield! Tap a duck and press 🛡 to give it a shield bubble.`);
+    }
+    this.refresh();
+  }
+
+  /** A short label that rises and fades over a spot on the island ("x3!" for a big blast, "+🛡" for a free shield). */
+  private floatText(at: THREE.Vector3, text: string) {
+    const s = world.toScreen(at);
+    if (!inRect(MAP, s.x, s.y)) return;
+    const t = this.add
+      .text(s.x, s.y - 30, text, { fontFamily: FONT, fontSize: px(22), fontStyle: 'bold', color: '#ffd34d', stroke: '#2c1a0b', strokeThickness: 5 })
+      .setOrigin(0.5)
+      .setDepth(30);
+    this.tweens.add({ targets: t, y: s.y - 80, alpha: 0, duration: 900, ease: 'Cubic.out', onComplete: () => t.destroy() });
+  }
+
+  /** Give the selected duck a shield bubble: free with a shield charge, otherwise it costs coins. Buying again tops it up. */
+  private buyShield() {
+    const tw = this.selTower;
+    if (!tw) return;
+    const full = shieldHp(tw.key, tw.lv);
+    if (tw.shield >= full - 0.01) return void this.msg.setText(`Your ${tw.d.n}'s shield is already full.`);
+    const free = this.shieldCharges > 0;
+    if (!free && this.coins < SHIELD.cost) {
+      SFX.click();
+      return void this.msg.setText(`A shield costs ${SHIELD.cost} coins. Pop geese with power-ups to earn free ones.`);
+    }
+    if (free) this.shieldCharges--;
+    else this.coins -= SHIELD.cost;
+    tw.shield = full;
+    world.setDuckShield(tw.m, 1);
+    SFX.place();
+    journey.action('duck_shielded', free ? 'free' : 'bought');
+    this.msg.setText(`Your ${tw.d.n} has a shield: it takes the next ${full} points of pecking.`);
+    this.refresh();
+  }
+
+  /**
+   * Blast: the selected duck sends out a shockwave over its own range, and every goose inside takes big damage at once.
+   * Only while geese are on the road; then that duck waits BLAST.cooldownMs (game time, so pause stops it) to blast again.
+   */
+  private blastNow() {
+    const tw = this.selTower;
+    if (!tw) return;
+    if (!this.running) { SFX.click(); return void this.msg.setText('Blast works while geese are on the road: press Start first.'); }
+    if ((tw.blastCool ?? 0) > 0) { SFX.click(); return void this.msg.setText(`Your ${tw.d.n} can blast again in ${Math.ceil((tw.blastCool ?? 0) / 1000)}s.`); }
+    const st = stats(tw), tp = w2(tw.x, tw.y), dmg = blastDamage(tw.lv);
+    const caught = this.enemies.filter((e) => !e.dead && e.biting === undefined && e.m.position.distanceTo(tp) <= st.r / 40);
+    tw.blastCool = BLAST.cooldownMs;
+    tw.kick = 1;
+    SFX.boom();
+    world.blastWave(tp, st.r);
+    world.shake(0.06, 220);
+    caught.forEach((e) => this.hitGoose(e, dmg));
+    this.blastBest = Math.max(this.blastBest, caught.length);
+    this.floatText(tp, caught.length ? `BOOM x${caught.length}!` : 'Missed!');
+    journey.action('duck_blasted', String(caught.length));
+    this.msg.setText(caught.length ? `Blast! ${caught.length} ${caught.length === 1 ? 'goose' : 'geese'} hit for ${dmg} each.` : 'No geese in range. Wait for them to come closer next time.');
+    this.updateBar();
+  }
+
+  /** Save the run as it stands right now (round reached, geese popped) to this post's and the all-time leaderboards. */
+  private async saveScore(quiet = false): Promise<boolean> {
+    if (this.saving || this.over) return false;
+    SFX.click();
+    this.saving = true;
+    if (!quiet) this.msg.setText('Saving your score...');
+    const res = await submitScore(runRequest({ round: Math.max(1, this.round), kills: this.kills, won: false, ducks: this.ducksPlaced, lives: this.lives, runId: this.runId }));
+    this.saving = false;
+    if (!this.scene.isActive() || this.over) return false;
+    if (res.ok) {
+      journey.action('score_saved', `round_${this.round}`);
+      if (!quiet) this.msg.setText(`Saved! You're #${res.data.daily.rank} today, #${res.data.allTime.rank} all-time. ${vsRival({ round: Math.max(1, this.round), kills: this.kills, won: false, lives: this.lives })}`.trim());
+      return true;
+    }
+    if (res.status === 429 && /moment ago/.test(res.message)) return true; // saved a few seconds ago: that save stands
+    this.msg.setText(
+      res.status === 401 ? 'Log in to Reddit to save your score.'
+      : res.status === 0 ? "You're offline, so your score can't be saved right now."
+      : res.message || 'Could not save your score. Try again.'
+    );
+    return false;
+  }
+
+  /** Comment your score in the post's score thread, from your own account. Press twice: the first press says what will happen. */
+  private async commentScore() {
+    if (this.saving || this.over) return;
+    SFX.click();
+    this.msg.setText('Saving and posting your score...');
+    if (!(await this.saveScore(true))) return;
+    const res = await shareScore();
+    if (!this.scene.isActive() || this.over) return;
+    if (res.ok) {
+      journey.action('score_commented', 'in_game');
+      SFX.place();
+      return void this.msg.setText('Posted to the score thread, from your account!');
+    }
+    this.msg.setText(res.status === 401 ? 'Log in to Reddit to comment your score.' : res.message || 'Could not post your comment. Try again.');
   }
 
   /** Pay to rebuild the stand: restores lives, but only up to the damage it took in the round just played. */
@@ -1045,6 +1241,7 @@ class GameScene extends Phaser.Scene {
       lv: 1,
       spent: c,
       hp: duckMaxHp(this.sel, 1),
+      shield: 0,
     });
     if (TOUCH) world.showRing(g.v, d.r, true);
     this.refresh();
@@ -1103,7 +1300,9 @@ class GameScene extends Phaser.Scene {
       lives: this.lives,
       kills: this.kills,
       ducksPlaced: this.ducksPlaced,
-      towers: this.towers.map((t) => ({ x: t.x, y: t.y, key: t.key, lv: t.lv, spent: t.spent, hp: t.hp })),
+      towers: this.towers.map((t) => ({ x: t.x, y: t.y, key: t.key, lv: t.lv, spent: t.spent, hp: t.hp, shield: t.shield })),
+      shieldCharges: this.shieldCharges,
+      runId: this.runId,
     };
     this.round++;
     this.running = true;
@@ -1119,7 +1318,7 @@ class GameScene extends Phaser.Scene {
     const head =
       'Round ' +
       this.round +
-      (this.bossRound ? ' - a BOSS GOOSE is coming!' : ' - defend the pond!');
+      (this.bossRound ? ' - a BOSS GOOSE is coming!' : ' - defend the lemonade stand!');
     if (this.bossRound) {
       SFX.bossWarn();
       this.cameras.main.flash(350, 180, 20, 20);
@@ -1149,7 +1348,7 @@ class GameScene extends Phaser.Scene {
     // before a round starts, show the round that is about to begin (so a new run reads 1, not 0)
     const shown = this.running || this.over ? this.round : Math.min(ROUNDS, this.round + 1);
     this.roundTxt.setText('Round ' + shown + ' / ' + ROUNDS);
-    this.hud.setText('❤️ ' + this.lives + '\n🪙 ' + this.coins);
+    this.hud.setText('❤️ ' + this.lives + '\n🪙 ' + this.coins + (this.shieldCharges ? '\n🛡 ' + this.shieldCharges : ''));
     this.updateBar();
   }
 
@@ -1167,6 +1366,7 @@ class GameScene extends Phaser.Scene {
       ducks: this.ducksPlaced,
       lives: this.lives,
       snapshot: won ? undefined : (this.checkpoint ?? undefined),
+      runId: this.runId,
     };
     if (!won) {
       world.collapseStand(); // the geese have broken the stand down
@@ -1308,6 +1508,16 @@ class GameScene extends Phaser.Scene {
           hurt += (peckDps(e.kind, !!e.boss) * dt) / 1000;
       }
       if (hurt > 0) {
+        if (tw.shield > 0) {
+          // the shield bubble takes the pecks first; it pops when it runs out
+          const soak = Math.min(tw.shield, hurt);
+          tw.shield -= soak;
+          hurt -= soak;
+          world.setDuckShield(tw.m, tw.shield / shieldHp(tw.key, tw.lv));
+          if (tw.shield <= 0) SFX.tone(700, 0.12, 'triangle', 0.05, -400);
+          if (this.selTower === tw) this.updateBar();
+          if (hurt <= 0) return;
+        }
         tw.hp -= hurt;
         world.setDuckHealth(tw.m, tw.hp / duckMaxHp(tw.key, tw.lv), true);
         if (this.selTower === tw) this.updateBar();
@@ -1335,6 +1545,10 @@ class GameScene extends Phaser.Scene {
       if (tw.m.scale.x < size)
         tw.m.scale.setScalar(Math.min(size, tw.m.scale.x + dt / 200));
       tw.cool -= dt;
+      if (tw.blastCool) {
+        tw.blastCool = Math.max(0, tw.blastCool - dt);
+        if (tw === this.selTower) this.updateBar(); // the countdown on its blast button
+      }
       tw.kick = Math.max(0, tw.kick - dt / 200);
       const tp = w2(tw.x, tw.y);
       const tgt = this.enemies
@@ -1370,34 +1584,7 @@ class GameScene extends Phaser.Scene {
       if (s.t >= 1) {
         s.done = true;
         world.remove(s.m);
-        if (!s.e.dead) {
-          let dealt = hitDamage(s.dmg, s.e.kind);
-          if (s.e.shield > 0) {
-            // a Shield absorbs damage first, then breaks
-            const soak = Math.min(s.e.shield, dealt);
-            s.e.shield -= soak;
-            dealt -= soak;
-            if (s.e.shield <= 0) {
-              world.clearPowerMark(s.e.m);
-              SFX.tone(900, 0.1, 'triangle', 0.05, -500);
-            }
-          }
-          s.e.hp -= dealt;
-          if (s.e.boss) {
-            SFX.bossHit();
-            world.shake(0.05, 140);
-          }
-          s.e.bar.scale.x = Math.max(0.001, (0.66 * s.e.hp) / s.e.max);
-          if (s.e.hp <= 0) {
-            s.e.dead = true;
-            this.kills++;
-            SFX.pop();
-            world.featherBurst(s.e.m.position, s.e.boss ? 30 : 9);
-            if (s.e.boss) world.shake(0.16, 450);
-            this.coins += popReward(s.e.kind, !!s.e.boss, R);
-            this.refresh();
-          }
-        }
+        if (!s.e.dead) this.hitGoose(s.e, s.dmg);
       }
     });
     this.shots = this.shots.filter((s) => !s.done);
@@ -1459,7 +1646,14 @@ type Run = {
   ducks: number;
   lives: number;
   snapshot?: Snapshot | undefined; // lost runs carry the start of the failed round, so it can be retried
+  runId: string;
 };
+
+/** What a save sends to the server: the run so far, which world it is on (for Levels runs) and its id. */
+const runRequest = (d: { round: number; kills: number; won: boolean; ducks: number; lives: number; runId: string }) => ({
+  round: d.round, kills: d.kills, won: d.won, ducks: d.ducks, lives: d.lives, runId: d.runId,
+  ...(LEVEL_RUN ? { level: CH.map.id } : {}),
+});
 
 class OverScene extends Phaser.Scene {
   private status!: Phaser.GameObjects.Text;
@@ -1489,7 +1683,8 @@ class OverScene extends Phaser.Scene {
           bh: 64,
           share: { x: W / 2, y: 640 + dy },
           note: 684 + dy,
-          board: { x: W / 2, y: 750 + dy },
+          board: { x: W / 2 - 66, y: 750 + dy, w: 210 }, // Leaderboard needs the room; Home is short
+          home: { x: W / 2 + 113, y: 750 + dy, w: 136 },
           again: { x: W / 2, y: 850 + dy },
         }
       : {
@@ -1502,7 +1697,8 @@ class OverScene extends Phaser.Scene {
           bh: 56,
           share: { x: W / 2, y: 418 },
           note: 458,
-          board: { x: W / 2 - 270, y: 418 },
+          board: { x: W / 2 - 270, y: 418, w: 250 },
+          home: { x: W / 2 - 270, y: 492, w: 250 },
           again: { x: W / 2 + 270, y: 418 },
         };
     this.add.rectangle(0, 0, W, H, 0x1f4a22).setOrigin(0);
@@ -1557,7 +1753,11 @@ class OverScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 0);
 
-    woodButton(this, L.board.x, L.board.y, L.bw, L.bh, 'Leaderboard', () => {
+    woodButton(this, L.home.x, L.home.y, L.home.w, PORTRAIT ? L.bh : 48, 'Home', () => {
+      SFX.click();
+      goHome();
+    });
+    woodButton(this, L.board.x, L.board.y, L.board.w, L.bh, 'Leaderboard', () => {
       SFX.click();
       journey.action('leaderboard_opened', 'game_over');
       showLeaderboard(this);
@@ -1580,6 +1780,8 @@ class OverScene extends Phaser.Scene {
           fontFamily: FONT,
           fontSize: px(13),
           color: '#cfe8c8',
+          align: 'center',
+          wordWrap: { width: W - 40 },
         }
       )
       .setOrigin(0.5);
@@ -1631,14 +1833,6 @@ class OverScene extends Phaser.Scene {
     soundButton(this, W - 40, 40);
 
     this.unlocked = recordRun(CH.map, d.round);
-    if (PRACTICE) {
-      this.status.setText('Practice run: not on the leaderboard');
-      this.detail.setText(
-        this.unlockNote() ??
-          `Best on ${CH.map.name}: round ${bestRound(CH.map.id)}`
-      );
-      return;
-    }
     void this.submit(d);
   }
 
@@ -1650,7 +1844,7 @@ class OverScene extends Phaser.Scene {
   }
 
   private async submit(d: Run) {
-    const run = { round: d.round, kills: d.kills, won: d.won, ducks: d.ducks, lives: d.lives }; // not the retry snapshot
+    const run = runRequest(d); // not the retry snapshot
     const res = await submitScore(run);
     if (!this.scene.isActive()) return;
     if (!res.ok) {
@@ -1721,13 +1915,14 @@ class OverScene extends Phaser.Scene {
         ? `\nTop damage: ${cm.topDamage.map((t) => `u/${t.username} ${fmtNum(t.damage)}`).join(', ')}`
         : '');
     this.detail.setText(
-      [best, streak, goal, bossPrize, this.unlockNote()]
+      [vsRival(d), best, streak, goal, bossPrize, this.unlockNote()]
         .filter(Boolean)
         .join('\n')
     );
     if (!r.shared) {
       this.shareState = 'ready';
       this.shareBtn.setVisible(true);
+      this.shareNote.setText(`Only if you press it: posts your result and rank as a reply from u/${r.username} in the score thread`);
       this.shareNote.setVisible(true);
     }
   }
@@ -1761,13 +1956,17 @@ class OverScene extends Phaser.Scene {
 
 const game = new Phaser.Game({
   type: Phaser.AUTO,
-  parent: 'game',
+  parent: HOST_ID,
   width: W,
   height: H,
   transparent: true,
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [GameScene, OverScene],
 });
+// Automated browser tests (tests/e2e) open the page with ?e2e and drive the game through this handle. Nothing else uses it.
+if (new URLSearchParams(window.location.search).has('e2e')) {
+  (window as unknown as { __duck: unknown }).__duck = { game, world };
+}
 game.events.once('ready', () => {
   const c = game.canvas.style;
   c.position = 'absolute';

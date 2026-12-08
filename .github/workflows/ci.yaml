@@ -31,5 +31,11 @@ jobs:
             run: npm run lint
           - name: Unit Test
             run: npm run test:unit
+          - name: Server Test
+            run: npm run test:server
+          - name: Check Maps
+            run: npm run check:maps
           - name: Build
             run: npm run build
+      - name: Browser Tests
+        run: node --test --test-timeout=240000 "tests/e2e/*.test.mjs"

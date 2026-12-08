@@ -2,7 +2,7 @@ import { Store } from './shared';
 import { MAPS, UNLOCK_ROUND, type MapDef } from '../shared/maps';
 
 /**
- * Level progress on this device: the best round reached on each map, from daily or practice runs.
+ * Level progress on this device: the best round reached on each map, from daily or Levels runs.
  * Pond Park is always open; each next map unlocks at UNLOCK_ROUND on the one before it.
  */
 const KEY = 'duck_levels';

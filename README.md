@@ -1,91 +1,104 @@
 # Duck Defense
 
-A 3D tower-defense game for Reddit, built on [Devvit Web](https://developers.reddit.com/). Geese march across a pond-side island; place ducks to pop them before they reach the end. Survive 5 rounds, each on its own map layout.
+A daily 3D tower-defense game that lives in a subreddit post. Waves of geese march out of a gate and head for a lemonade stand; players place ducks along the road to pop them before the stand is wrecked. Every day brings a new post with its own rule twist, the whole community works together to beat a shared boss, and everyone's scores go on a leaderboard.
+
+## Overview
+
+**What it does.** The app adds an interactive game post type to a subreddit. Each day the app creates a **Duck Defense Daily** post (and a **Weekly** post every seventh day). Everyone who opens the same post plays the same challenge: the same world, the same twist and the same waves. Scores go on a per-post leaderboard and an all-time leaderboard under Reddit usernames. Every goose a player pops also damages the post's community boss, so the subreddit wins or loses together.
+
+**Who it is for.** Subreddits that want a light, recurring community game, and the people in them: players who like a quick tower-defense run (about 5 to 10 minutes) on a phone or desktop, and moderators who want a daily post that brings people back without any upkeep.
+
+**Critical operational notes**
+
+- **Installing creates today's post** and its score thread. After that the app posts the next daily by itself, by default at 09:00 UTC. A moderator can change the day's twist, world, message and posting hour (see _Moderator menu_).
+- **Who posts what.** The _app account_ creates the daily, weekly, challenge and example posts, the stickied score thread, and three "vote for tomorrow's twist" comments on each daily post. A player's own account is used **only** when that player taps **Comment my score**, which posts their result as a reply to the score thread. Nothing is posted, commented or subscribed on a player's behalf automatically.
+- **Moderator permission is optional.** If the app is a moderator it can sticky the score thread; without that the thread is simply not stickied.
+- **No outside services.** The app does not fetch from external sites, does not use any AI model, and does not send players off Reddit. The only link it opens is Reddit's own message-compose page, and only when a player taps **Challenge** on the leaderboard, so the player reviews and sends that message themselves.
+- **Free text is limited.** Players choose from lists (world, twist, outfit, duck). The only free text is typed by moderators in the settings and schedule forms.
+- **Anonymous usage events.** The app sends Devvit Journeys events (for example "round cleared", "duck placed") to Reddit's analytics. They contain no usernames or personal data.
+
+## For moderators
+
+Open the subreddit menu (the three dots, or the app menu on mobile). Items marked "mods" are only shown to moderators.
+
+| Menu item | Who | What it does |
+| --- | --- | --- |
+| Open today's Duck Defense daily | mods | Creates today's post, or opens it if it already exists. |
+| Schedule a Duck Defense day | mods | Pick a date (within 60 days), a twist (or Automatic), a world (or Automatic), an optional 90-character message, and the hour the post goes up. The hour list is shown in your own timezone. A day that already has a post can't be changed. |
+| Make Duck Defense yours | mods | Set a boss name, the lemonade stand's sign, a theme line for the title screen, and rename up to three twists. Leave anything empty to keep the default. These settings are copied into each new post, so older posts keep their look. |
+| Create Duck Defense example posts | mods | Makes one Weekly, one Daily and one Challenge post, so new visitors have something to open. Pressing it again does not duplicate them. |
+| Create a Duck Defense challenge | everyone | Makes a new post of the same game on a world and twist the member chooses. It has its own leaderboard and its own community boss. Limits: 3 per player and 30 per subreddit each UTC day. |
+
+By default, with no setup at all, the lemonade stand's sign reads "r/yoursub Lemonade", the weekly boss is "The Great r/yoursub Goose", and each other day's boss is named after the previous day's champion.
+
+**Scheduling.** A scheduler task runs at the start of every hour. It creates today's post once its hour has come (09:00 UTC unless a moderator chose another hour for that day), so a missed run is caught up by the next one.
 
 ## How it plays
 
-- First-time players get a step-by-step hint (pick a duck, place it, press Start, upgrade), with a Skip link.
-- Pick a duck from the panel, then tap the grass to place it (not on the path).
-- Press **Start** to send a round of geese. Each goose popped earns coins. You have 20 lives: each goose that gets through costs 1, a boss costs 5.
-- **Power-ups:** from round 2 some geese carry one, marked by a glowing ring and an icon: ⚡ Sprint (50% faster), 🛡️ Shield (absorbs the first 1.5 damage), 💚 Regen (heals itself) and 📣 Honk (speeds up geese around it). They are seeded by date and round, so everyone on a daily post faces the same ones.
-- **Gate and lemonade stand:** every wave enters through a themed gate (a bobbing arrow marks it while you plan, and a green dot on the minimap) and steps out of it onto the road, which ends at the lemonade stand. Each goose that reaches the stand lunges at it, costs a life, and breaks a piece off it (sign, awning, jug, lemons, posts...). At 0 lives the stand collapses and the run is over. Between rounds a **Repair** button floats beside the stand: it rebuilds the lives the stand lost in the round you just played, for 35 coins each. Damage you leave unrepaired when you press Start is permanent. If you survive every round your ducks rebuild the stand as they march over to it.
-- **Retry a failed round:** if you lose, the Game Over screen offers **Retry Round N**, which puts your coins, lives, stand and every duck back as they were just before that round and plays it again on the same map. You can still start over from round 1. The round counter reads 1 before the first round starts, and always shows the round you are about to play or are playing. Each failed attempt is saved as its own run on the leaderboards, and only your best run counts.
-- Four ducks: **Quack** (balanced), **Bread** (heavy hits), **Frost** (rapid fire), **Laser** (long range, big damage).
-- Geese peck any duck standing within about 56 pixels of the path (boss geese hit harder). A hurt duck shows a health bar, upgrading heals it to full, and a duck that reaches 0 health is destroyed for good: it is removed and the coins spent on it are lost. Ducks set back from the path stay safe.
-- Tap a placed duck to **upgrade** it (up to Lv 3: +1 damage, +15% range, 15% faster each level) or **sell** it for 60% of what you spent.
-- Three kinds of geese: regular geese, **Runners** from round 2 (fast, fragile) and **Armored** geese from round 3 (tough, every hit does half a point less), plus a boss.
-- Drag to orbit the camera, pinch or scroll to zoom, or switch to a top-down view. Works in portrait on phones and landscape on desktop.
-- A north-up **minimap** in the corner shows the whole island: path, ducks, geese (boss ringed in red), the selected duck's range and which side the camera is looking from. Tap it to collapse it to a small button.
+- Pick a duck from the panel, then tap the grass to place it (not on the road). First-time players get a short step-by-step hint, with a Skip link.
+- Press **Start** to send a round. The geese step out of a themed gate (a bobbing arrow marks it while you plan) and walk the road to the **lemonade stand**. Each goose that reaches it costs a life (a boss costs 5) and breaks a piece off the stand. At 0 lives the stand collapses and the run is over.
+- **Repair.** Between rounds a Repair button floats beside the stand. It rebuilds the lives the stand lost in the round you just played, for 35 coins each. Damage you leave when you press Start is permanent.
+- **Ducks.** Quack (balanced), Bread (heavy hits), Frost (rapid fire), Laser (long range, big damage).
+- **Blast.** During a round, tap any duck and press the blast button: a shockwave hits every goose within that duck's range for big damage (6, plus 3 per upgrade level). Then that duck needs 15 seconds to recharge; the button counts down.
+- **Shields.** Tap a duck and press the shield button to give it a shield bubble that takes the pecks before its own health (120 coins). Popping a goose that carries a power-up drops a free shield charge, shown under your coins. A duck pecked to 0 health is gone for good. Tap a placed duck to upgrade it (up to Lv 3, which also heals it), sell it for 60% of what you spent, or **Move** it for free between rounds.
+- **Geese** peck any duck standing within about 56 pixels of the road. A duck at 0 health is destroyed for good, with no refund. There are regular geese, fast **Runners**, tough **Armored** geese (every hit does half a point less), and a boss. Some geese carry a power-up, shown by a glowing ring and an icon: Sprint (faster), Shield (absorbs damage), Regen (heals) and Honk (speeds up nearby geese).
+- **5 rounds, 5 maps.** Every round is played on a different map layout. Between rounds the island changes; a banner names the new map, and any duck the new road covers pulses amber so you can move it. Ducks still on the road when you press Start are refunded in full.
+- **Save and comment any time.** During a game, **Save score** puts your run so far (round reached and geese popped) on the leaderboards, and **Comment** posts it in the score thread from your account. It works in every round and on every map. Saving the same run again never counts its geese twice toward the community boss,
+- **Retry.** If you lose, the Game Over screen offers **Retry Round N**, which puts your coins, lives, stand and every duck back as they were just before that round, or **Home** to go back to the title screen. You can also start over from round 1, and you can still comment your score.
+- **Worlds.** Pond Park, Frosty Fen (snow), Desert Oasis (cacti and palms) and Moonlit Meadow (lamps and fireflies), each harder than the last and each with a signature rule (Picnic Basket, Black Ice, Hot Sand, Night Watch). The **Levels** menu lets players play any unlocked world with standard rules, and those runs count on the leaderboards like any other. Reaching round 4 on a world unlocks the next one.
+- **Controls.** Drag to orbit the camera, pinch or scroll to zoom, or switch to a top-down view. There is a pause button, a 1x/2x/3x speed button, a round preview, and a minimap showing the road, ducks, geese, the gate (green dot) and the stand (yellow square). The game opens full screen from the post.
 
-## Daily challenge
+## Community features
 
-Every day at 09:00 UTC (or the hour a moderator picks in the schedule form) the app posts **Duck Defense Daily #N** to the subreddit. Each day's rules are generated from its date, so everyone on that post plays the same challenge:
+- **Daily twists.** Each day has one rule twist generated from its date (for example Front Page Rush: faster geese, bigger payouts; Bread Shortage: no Bread ducks). On New Year's Day, Valentine's Day, April Fools, July 4, Halloween and Christmas the twist is a themed holiday one.
+- **Vote on tomorrow's twist.** Each daily post gets three twist comments from the app. The one with the most upvotes (at least one beyond the app's own, and no tie) becomes the next day's twist. A moderator's own choice always wins.
+- **Community boss.** Every goose a player pops is damage to the post's boss. Its health is about 15% above the previous day's total, so it stays reachable for small and large subreddits. The weekly boss has double health. Players who help defeat a boss earn rewards.
+- **Leaderboards.** A board per post and an all-time board. Wins rank first (by lives left, then geese popped), then losses by round reached and geese popped. Each player keeps their best run. Tap a player's row, then **Play their world**, to open the world they set that score in; a banner shows their score before you start, and saving or finishing tells you whether you beat it.
+- **Streaks and outfits.** Playing the daily on consecutive days builds a streak that unlocks cosmetic outfits (party hats, crowns, golden ducks, the Comet duck). Boss wins unlock the Comet duck and, on weekly posts, a halo. Outfits are cosmetic only, so the leaderboard stays fair. Choose your outfit and which duck wears it in the **Locker**.
+- **Hall of Fame.** The last ten daily champions and the players who have won the most days.
+- **Yesterday's recap and score thread.** Each new daily records how the previous day went, and the stickied score thread opens with yesterday's champions. Players can comment their score in that thread from their own account at any time: during a game with **Comment**, or on the Game Over screen with **Comment my score**. It is never automatic, and it says which account will post before you press it. Anyone who replies **yes** to a score comment takes that score on: the app replies to confirm, and their next **Play** on the post starts in that world with the challenge banner (it lasts a day). A player can comment as often as they like.
 
-- One rule twist, e.g. _Goose Rush_ (faster geese, bigger payouts), _Bread Shortage_ (no Bread ducks), _Quack Attack_ (Quack ducks only).
-- A boss goose every 3 to 4 rounds, and always in round 5.
-- A small daily shift in goose health and speed.
+## Data and privacy
 
-Older posts keep their own day's rules.
+The app stores the following in Devvit's Redis storage, for this subreddit only. Nothing leaves Reddit.
 
-## Levels
+- Per post: the leaderboard (Reddit usernames and best scores), the community boss totals and each player's damage, the score thread's comment id, and (for daily posts) which game day the post is for.
+- Per player: their daily streak, unlocked and chosen outfit, which posts they have shared a score on, and short-lived rate-limit counters.
+- Hall of Fame: the daily champion's username, result and map for each day.
+- Moderator settings: the boss name, sign text, theme line and twist names.
 
-Four worlds, each with its own look and a signature rule (Picnic Basket, Black Ice, Hot Sand, Night Watch). A world has 5 rounds and every round is played on a different map layout, 20 in all, each with its own path, pond, trees and lemonade stand spot. Between rounds the island changes. A banner at the start of each round names the new map, and any duck the new road, pond or stand now covers pulses amber. Tap a duck and press **Move**, then tap a free spot (green ring) to move it for free; this works for every duck between rounds. Ducks still on the new road when you press Start are picked up and refunded in full. The worlds: **Pond Park**, **Frosty Fen** (snow and a frozen lake), **Desert Oasis** (cacti and palms) and **Moonlit Meadow** (lamps, fireflies, stars). Each is harder than the last: shorter paths and tougher geese (health ×1.0 / 1.1 / 1.2 / 1.3).
+**Accounts that no longer exist.** A daily task (03:30 UTC) checks a few players at a time, each about every two weeks, and clears the data of any account Reddit can no longer find: their scores on every board, outfit, streak, damage totals and Hall of Fame entries. An account must be missing on two checks a day apart before anything is removed. Suspended accounts look the same to the app, so they are cleared too. Technical problems are never treated as a deleted account.
 
-- Each daily post uses one map in a fixed rotation, so consecutive days always differ and everyone on a post plays the same map.
-- **Levels** on the splash screen lets players practice any unlocked map with standard rules. Practice runs never reach a leaderboard.
-- Pond Park is always open; reaching round 4 on a map unlocks the next. Daily runs count too. Progress is stored on the device.
-- Layouts live in `src/shared/maps.ts` (five per world; most scenery is placed from a seed). After editing one, run `node --experimental-strip-types tools/check-maps.mjs` to check the path stays on the island, clear of the pond, trees and itself, and leaves enough room to build.
+**Deletions.** When a post is deleted, the app deletes its leaderboard, boss totals, score thread record, per-player records for that post, and that day's Hall of Fame entry. When a player deletes their score comment, the app forgets the share so they can post again. A player's best score on the all-time leaderboard is their own game result and stays.
 
-## Community
-
-- **Leaderboards:** a board per daily post and an all-time board under Reddit usernames. Wins rank first (by lives left, then geese popped), then losses by round reached and geese popped. Each player keeps their best run.
-- **Community goal:** every run on a daily post adds its geese and ducks to the subreddit's total, shown on the splash as "r/sub today: 3,412 / 5,000 geese popped · 128 ducks deployed". The goal is about 15% above the previous day's total (5,000 on the first day, never below 2,000), so it stays reachable for small and large subreddits.
-- **Daily streaks:** playing the daily on consecutive days builds a 🔥 streak, shown on the splash, the Game Over screen and the leaderboard. Streak rewards are cosmetic so the leaderboard stays fair: 🎉 party hats at 2 days, 👑 crowns at 4, ✨ golden ducks at 7. Rewards stay unlocked once earned.
-- **Yesterday's recap:** each new daily post records how the previous day went (players, community total vs goal, top 3). The splash shows it, and the stickied score thread opens with **yesterday's champions**: username, result and map.
-- **Comment my score:** after a run, a player can post their result as a reply to the post's stickied score thread, from their own account. Only on an explicit tap, once per post.
-
-## Challenge posts
-
-- Any member can use the subreddit menu item **Create a Duck Defense challenge**: pick a world, a twist (or "Surprise me") and an optional message. The app makes a new post of the same game with its own leaderboard and its own community boss (2,000 HP), and takes the creator to it.
-- Scores on a challenge count toward the all-time leaderboard, but challenges never build or extend daily streaks.
-- Limits: 3 challenges per player and 30 per subreddit each UTC day.
-
-## Your subreddit's identity
-
-- **Names from your community:** the lemonade stand sign reads "r/yoursub Lemonade", the weekly boss is "The Great r/yoursub Goose", and every other day's boss is named after the previous day's champion ("u/name's Goose").
-- **Make Duck Defense yours** (moderator menu): set the boss name, the stand sign, a theme line shown on the title screen, rename up to three twists with your own names and descriptions, and switch on champion flair. New posts copy these settings when they are made, so older posts keep their look.
-- **Vote on tomorrow's twist:** each daily post gets three twist comments from the app. The one with the most upvotes (at least one beyond the app's own, and no tie) becomes the next day's twist, and the splash says "Voted in by the community!". A moderator's own choice in the schedule form always wins.
-- **Hall of Fame** (button on the title screen): the last ten daily champions and the players who have won the most days. If champion flair is on, the day's winner gets the flair "Goose Slayer". The app needs moderator permission to set flair; if it lacks it, the flair is skipped and the error is logged.
-- **Holiday twists:** on New Year's Day, Valentine's Day, April Fools, July 4, Halloween and Christmas the day's twist is replaced by a themed one (New Year Rush, Love Honk, Goose Day, Fireworks Night, Spooky Honk, Duck-mas).
-## Moderator tools
-
-
-- Subreddit menu **Create Duck Defense example posts**: makes a Weekly post (the most recent weekly day), a Daily post (the most recent ordinary day) and a Challenge post, so new players and reviewers have something to open. Pressing it again does not duplicate them.- Subreddit menu **Open today's Duck Defense daily**: creates today's post, or opens it if it already exists.
-- Installing the app creates today's post and its score thread.
-- The scheduler runs every hour and creates today's post once its hour (09:00 UTC by default) has come. It creates each daily post with yesterday's recap and posts the stickied score thread with yesterday's champions.
+**Reporting.** To report a problem with the app or a rule violation, message the app's developer through Reddit modmail or the contact link on the app's page in the Reddit Developer Platform directory.
 
 ## Development
 
 Requires Node 24 (see `.nvmrc`).
 
-| Command              | What it does                                |
-| -------------------- | ------------------------------------------- |
-| `npm run dev`        | Playtest live on Reddit (`devvit playtest`) |
-| `npm run build`      | Build client and server                     |
-| `npm run test:types` | Type-check all projects                     |
-| `npm run lint`       | ESLint                                      |
-| `npm run deploy`     | Type-check, lint, and upload a new version  |
-| `npm run launch`     | Deploy and publish for review               |
-| `npm run login`      | Log the CLI into Reddit                     |
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Playtest live on Reddit (`devvit playtest`) |
+| `npm run build` | Build client and server |
+| `npm run test:types` | Type-check all projects |
+| `npm run lint` | ESLint |
+| `npm run test:unit` | Unit tests (waves, scores, streaks, seeds, text cleaning, maps) |
+| `npm run test:server` | Server tests: the real routes, forms, menus and triggers against an in-memory Redis and a recording Reddit client (score checks, sharing, outfits, boss rewards, streaks, the twist vote, scheduling, challenges, customizing, the hall of fame, and deletion and account cleanup) |
+| `npm run test:e2e` | Builds, then plays the real game in headless Chrome: title screen, a full round, the stand breaking and its repair, moving and refunding ducks on a new map, and retrying a lost round. Needs Google Chrome (or set `E2E_BROWSER=msedge`). |
+| `npm run check:maps` | Check all 20 map layouts (on the island, clear of the pond and themselves, room to build) |
+| `npm run sim` | Balance simulator: plays every world with an optimising bot and a random bot |
+| `npm run deploy` | Type-check, lint, and upload a new version |
+| `npm run launch` | Deploy and publish for review |
+| `npm run login` | Log the CLI into Reddit |
 
-### Balance
+**Balance.** All gameplay numbers live in `src/shared/balance.ts`. `SIM_TUNE='{"hp":{"perRound":1}}' npm run sim` tries a variant without editing the file. Per-world wave plans are in `src/shared/waves.ts`.
 
-All gameplay numbers live in `src/shared/balance.ts`. `node --experimental-strip-types --no-warnings tools/balance-sim.mjs` plays every map with an optimising bot and a random-placement bot using the same formulas and path geometry, and reports wins, lives left and how far a casual player gets. `SIM_TUNE='{"hp":{"perRound":1}}'` tries a variant without editing the file.
+**Layout**
 
-### Layout
-
-- `src/client/`: Phaser HUD (`splash.ts`, `game.ts`) over a Three.js scene (`world.ts`), plus leaderboard UI and Journeys telemetry.
-- `src/server/`: Hono routes for the leaderboard and score comments (`routes/api.ts`), daily post creation (`core/post.ts`), the scheduler, install trigger, and menu.
-- `src/shared/`: daily challenge generation (`daily.ts`), maps (`maps.ts`), balance numbers (`balance.ts`), streaks and community goal (`community.ts`) and API types (`api.ts`), shared by client and server.
+- `src/client/`: a Phaser HUD (`splash.ts`, `game.ts`) over a Three.js scene (`world.ts`), plus the leaderboard, Locker and Hall of Fame UI, and Journeys telemetry.
+- `src/server/`: Hono routes for the leaderboard and score comments (`routes/api.ts`), daily and challenge post creation (`core/post.ts`), the scheduler, menu items, forms and deletion triggers.
+- `src/shared/`: daily challenge generation (`daily.ts`), maps (`maps.ts`), balance numbers (`balance.ts`), wave plans (`waves.ts`), streaks, goals and identity (`community.ts`) and API types (`api.ts`), shared by client and server.
+- `tests/`: unit tests, `tests/server` server tests (with `fake-devvit.ts` standing in for Devvit), and `tests/e2e` browser tests. `tools/`: the balance simulator, map checker, and the trimmed Phaser build the client uses (`phaser-lite.js`).
 
 Built with Devvit, Vite, Phaser, Three.js, Hono and TypeScript. Started from the [Devvit Phaser template](https://github.com/phaserjs/template-vite-ts).

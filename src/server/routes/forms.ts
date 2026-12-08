@@ -89,7 +89,7 @@ forms.post('/challenge', async (c) => {
     username = (await reddit.getCurrentUsername()) ?? undefined;
     if (!username) return c.json(toast('Log in to Reddit to create a challenge.'));
     const v = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
-    const map = first(v.map), twist = first(v.twist), note = first(v.note);
+    const map = first(v.map), twist = first(v.twist); // no free text: members pick from the lists only
 
     mineKey = keys.challengesBy(username, today);
     allKey = keys.challengesAll(today);
@@ -107,7 +107,7 @@ forms.post('/challenge', async (c) => {
       );
     }
 
-    const post = await createChallengePost(username, { twist: twist === 'auto' ? undefined : twist, map, note });
+    const post = await createChallengePost(username, { twist: twist === 'auto' ? undefined : twist, map });
     return c.json<UiResponse>({
       showToast: 'Challenge created!',
       navigateTo: `https://www.reddit.com/r/${context.subredditName}/comments/${post.id.replace(/^t3_/, '')}`,
@@ -129,12 +129,12 @@ forms.post('/customize', async (c) => {
     }
     const id = parseIdentity({ boss: first(v.boss), stand: first(v.stand), theme: first(v.theme), alias });
     await redis.del(keys.identity);
-    const fields: Record<string, string> = { flair: v.flair === true ? '1' : '0' };
+    const fields: Record<string, string> = {};
     if (id?.boss) fields.boss = id.boss;
     if (id?.stand) fields.stand = id.stand;
     if (id?.theme) fields.theme = id.theme;
     if (id?.alias) fields.alias = JSON.stringify(id.alias);
-    await redis.hSet(keys.identity, fields);
+    if (Object.keys(fields).length) await redis.hSet(keys.identity, fields);
     return c.json(toast('Saved. New posts will use these settings.'));
   } catch (error) {
     console.error(`Customize form error in r/${context.subredditName}:`, error);

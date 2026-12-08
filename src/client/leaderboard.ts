@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { context, navigateTo } from '@devvit/web/client';
+import { requestExpandedMode } from '@devvit/web/client';
 import {
   W,
   H,
@@ -12,8 +12,7 @@ import {
   woodButton,
   SFX,
   Store,
-  type Score,
-} from './shared';
+  type Score, setPendingRival, setPendingLevel, lastGesture, isInline } from './shared';
 import type {
   LeaderboardResponse,
   ScoreEntry,
@@ -79,31 +78,22 @@ const row = (e: ScoreEntry) =>
   String(e.kills).padStart(6) +
   (e.streak > 1 ? ' 🔥' + e.streak : '');
 
-/** Reddit's compose page with the challenge filled in. The player reviews and sends it from their own account. */
-function challengeUrl(
-  target: ScoreEntry,
-  me: Standing | null,
-  myName: string | null
-): string {
-  const ch = dailyForPost();
-  let post = '';
+/**
+ * Take on a leaderboard score: open the game on the world it was set in (standard rules, and it counts on the
+ * leaderboards), with a banner saying what to beat. On Reddit's inline post this opens full screen.
+ */
+function playRival(e: ScoreEntry) {
+  const world = e.world ?? dailyForPost().map.id; // scores from before worlds were recorded: today's world
+  setPendingRival({ user: e.username, round: e.round, kills: e.kills, won: e.won, lives: e.lives, world });
+  setPendingLevel(world);
+  const g = lastGesture();
   try {
-    post = context.postId
-      ? `https://www.reddit.com/comments/${context.postId.replace(/^t3_/, '')}`
-      : '';
+    if (g && isInline()) return requestExpandedMode(g, 'game');
   } catch {
-    /* not inside Devvit */
+    /* fall back to loading the game page */
   }
-  const mineLine = me ? ` My best: ${fmtRun(me)}, ${me.kills} geese.` : '';
-  const body =
-    `Hi u/${target.username}! ${myName ? `It's u/${myName}. ` : ''}I'm challenging you on Duck Defense ${challengeTag(ch)} ` +
-    `(${ch.twist.name} on ${ch.map.name}).${mineLine} You're #${target.rank} on the board (${fmtRun(target)}, ${target.kills} geese). Can you beat me?${post ? ` ${post}` : ''}`;
-  return (
-    `https://www.reddit.com/message/compose/?to=${encodeURIComponent(target.username)}` +
-    `&subject=${encodeURIComponent(`Duck Defense ${challengeTag(ch)} challenge`)}&message=${encodeURIComponent(body)}`
-  );
+  window.location.href = `game.html?level=${encodeURIComponent(world)}`;
 }
-
 const mine = (label: string, s: Standing | null) =>
   s ? `${label} #${s.rank} (${fmtRun(s)}, ${s.kills})` : `${label} -`;
 
@@ -204,16 +194,10 @@ export function showLeaderboard(s: Phaser.Scene, onClose?: () => void) {
         picked = e;
         hint.setVisible(false);
         button?.destroy();
-        const label = `Challenge u/${e.username.length > 14 ? e.username.slice(0, 13) + '…' : e.username}`;
-        button = woodButton(s, W / 2, challengeY, 300, 44, label, () => {
+        const name = e.username.length > 12 ? e.username.slice(0, 11) + '…' : e.username;
+        button = woodButton(s, W / 2, challengeY, 320, 44, `Play u/${name}'s world`, () => {
           SFX.click();
-          try {
-            navigateTo(challengeUrl(e, d.me.daily, d.username));
-          } catch {
-            hint
-              .setText('Could not open the message. Try again.')
-              .setVisible(true);
-          }
+          playRival(e);
         });
         c.add(button);
       };

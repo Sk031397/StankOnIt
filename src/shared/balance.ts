@@ -96,6 +96,7 @@ export const DUCK_STATS: Record<
   bread: { c: 450, r: 130, dmg: 2, rate: 800 },
   frost: { c: 300, r: 110, dmg: 1, rate: 350 },
   laser: { c: 600, r: 160, dmg: 3, rate: 300 },
+
 };
 
 /** Per-kind multipliers. `armor` comes off every hit (min 0.25 damage). */
@@ -199,6 +200,21 @@ const DUCK_HP: Record<DuckKey, number> = {
 export const duckMaxHp = (k: DuckKey, lv: number) =>
   Math.round(DUCK_HP[k] * (1 + TUNE.peck.hpPerLevel * (lv - 1)) * 10) / 10;
 /** Damage per second one goose deals to a duck within TUNE.peck.range. */
+/**
+ * Duck shields: a bubble that soaks up pecks before the duck's own health. Bought from a duck's bar (or free with a
+ * shield charge, earned by popping a goose that carries a power-up). It holds `share` of the duck's full health, and
+ * buying again tops it back up.
+ */
+export const SHIELD = { cost: 120, share: 0.6 };
+
+/**
+ * Blast: tap any duck and press the blast button, and every goose within that duck's range takes `dmg` at once
+ * (more for upgraded ducks). Then that duck has to wait `cooldownMs` of game time before it can blast again.
+ */
+export const BLAST = { dmg: 6, perLevel: 3, cooldownMs: 15_000 };
+export const blastDamage = (lv: number) => BLAST.dmg + BLAST.perLevel * (lv - 1);
+export const shieldHp = (k: DuckKey, lv: number) => Math.round(duckMaxHp(k, lv) * SHIELD.share * 10) / 10;
+
 export const peckDps = (kind: GooseKind, boss: boolean) =>
   boss ? TUNE.peck.boss : TUNE.peck.dps[kind];
 export const duckCost = (k: DuckKey, rules: Rules) =>

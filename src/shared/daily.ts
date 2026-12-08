@@ -2,7 +2,7 @@
  * Daily challenge generation, shared by the server (post titles) and the client (game rules).
  * The same date key always produces the same challenge, so every player on a daily post
  * plays identical rules without the server storing anything beyond the date.
- * Practice runs (the Levels menu) use standard rules on a chosen map and never reach a leaderboard.
+ * Levels runs (the Levels menu) use standard rules on a chosen map. They count on the leaderboards like any other run.
  */
 import { MAPS, mapById, type MapDef } from './maps';
 import { isWeekly, type PostIdentity } from './community';
@@ -58,7 +58,7 @@ export type Challenge = {
 
 export const LAUNCH_DATE = '2026-12-01';
 
-/** Each world's signature rule: it applies to every run on that world, daily or practice, before the day's twist. */
+/** Each world's signature rule: it applies to every run on that world, daily or Levels, before the day's twist. */
 export type WorldRule = {
   name: string;
   desc: string;
@@ -301,8 +301,8 @@ const baseRules = (): Rules => ({
 
 export const PRACTICE_TWIST: Twist = {
   id: 'practice',
-  name: 'Practice',
-  desc: 'Standard rules, no leaderboard.',
+  name: 'Standard rules',
+  desc: 'Standard rules on this world. Your score counts on the leaderboards.',
   apply: () => {},
 };
 

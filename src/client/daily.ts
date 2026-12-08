@@ -48,7 +48,7 @@ export function dailyForPost(): Challenge {
 }
 
 /**
- * What this page should play. game.html?level=<map id> is a practice run from the Levels menu;
+ * What this page should play. game.html?level=<map id> is a Levels run (standard rules on that map, still on the leaderboards);
  * anything else is the post's daily challenge.
  */
 export function currentChallenge(): Challenge {
