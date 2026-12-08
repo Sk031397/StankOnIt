@@ -23,11 +23,11 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@devvit/analytics": "0.15.6",
-    "@devvit/start": "0.15.6",
-    "@devvit/web": "0.15.6",
+    "@devvit/analytics": "0.15.7",
+    "@devvit/start": "0.15.7",
+    "@devvit/web": "0.15.7",
     "@hono/node-server": "2.1.11",
-    "devvit": "0.15.6",
+    "devvit": "0.15.7",
     "express": "^5.3.0",
     "hono": "4.13.23",
     "phaser": "4.2.1",
