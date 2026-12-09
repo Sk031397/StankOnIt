@@ -2,8 +2,8 @@ import { Hono } from 'hono';
 import type { UiResponse } from '@devvit/web/shared';
 import { context, reddit, redis } from '@devvit/web/server';
 import { keys } from '../core/keys';
-import { DEFAULT_POST_HOUR, createChallengePost, createDailyPost, loadIdentitySettings } from '../core/post';
-import { TIMEZONE_HEADER, localLabel, localSortKey, userTimezone, zoneName } from '../core/time';
+import { postHour, createChallengePost, createDailyPost, loadIdentitySettings } from '../core/post';
+import { TIMEZONE_HEADER, localLabel, userTimezone, zoneName } from '../core/time';
 import { MAPS } from '../../shared/maps';
 import { TWISTS, dayNumber, todayKey } from '../../shared/daily';
 import { isWeekly, prevDay } from '../../shared/community';
@@ -34,69 +34,14 @@ menu.post('/post-create', async (c) => {
 
 const DAY = 86_400_000;
 
-/** Moderator menu: open the form for choosing a day's twist, map and message. */
-menu.post('/schedule', (c) => {
+/** Moderator menu: when today's and tomorrow's dailies go up, on the moderator's own clock. */
+menu.post('/next-daily', async (c) => {
+  const tz = userTimezone(c.req.header(TIMEZONE_HEADER)), today = todayKey();
   const tomorrow = new Date(Date.now() + DAY).toISOString().slice(0, 10);
-  // post hours are stored in UTC, but shown on the moderator's own clock (Devvit passes their timezone in a header)
-  const tz = userTimezone(c.req.header(TIMEZONE_HEADER));
-  const hours = Array.from({ length: 24 }, (_, h) => h)
-    .sort((a, b) => localSortKey(tomorrow, a, tz).localeCompare(localSortKey(tomorrow, b, tz)))
-    .map(h => ({ label: localLabel(tomorrow, h, tz) + (h === DEFAULT_POST_HOUR ? '  (usual)' : ''), value: String(h) }));
+  const posted = await redis.get(keys.dailyPost(today));
+  const zone = zoneName(today, tz);
   return c.json<UiResponse>({
-    showForm: {
-      name: 'scheduleDay',
-      form: {
-        title: 'Schedule a Duck Defense day',
-        description: `Pick a day (today is ${todayKey()}, UTC) and what should be different about it. Leave twist and map on Automatic to keep the usual rotation.`,
-        acceptLabel: 'Schedule',
-        fields: [
-          {
-            type: 'string',
-            name: 'date',
-            label: 'Date (YYYY-MM-DD)',
-            required: true,
-            defaultValue: tomorrow,
-          },
-          {
-            type: 'select',
-            name: 'twist',
-            label: 'Twist',
-            required: true,
-            defaultValue: ['auto'],
-            options: [
-              { label: 'Automatic', value: 'auto' },
-              ...TWISTS.map((t) => ({ label: t.name, value: t.id })),
-            ],
-          },
-          {
-            type: 'select',
-            name: 'map',
-            label: 'Map',
-            required: true,
-            defaultValue: ['auto'],
-            options: [
-              { label: 'Automatic', value: 'auto' },
-              ...MAPS.map((m) => ({ label: m.name, value: m.id })),
-            ],
-          },
-          {
-            type: 'select',
-            name: 'hour',
-            label: 'Post at',
-            helpText: `Your time (${zoneName(tomorrow, tz)}). The post goes up at the start of the hour.${tz === 'UTC' ? ' We could not read your timezone, so these are UTC.' : ''}`,
-            required: true,
-            options: hours,
-            defaultValue: [String(DEFAULT_POST_HOUR)],
-          },
-          {
-            type: 'string',
-            name: 'note',
-            label: 'Message to players (optional, 90 characters)',
-            helpText: 'Shown on the post splash screen.',
-          },
-        ],
-      },
-    },
+    showToast: `Today's daily ${posted ? 'went up' : 'goes up'} at ${localLabel(today, postHour(today), tz)} ${zone}. Tomorrow's is at ${localLabel(tomorrow, postHour(tomorrow), tz)} ${zone}.`,
   });
 });
 

@@ -1,10 +1,11 @@
 import Phaser from 'phaser';
 import { FONT, PORTRAIT, Store, px } from './shared';
 
+/** The guided first game runs once per device; How to Play has a button to run it again. */
 const DONE_KEY = 'duck_tutorial_done';
 export const tutorialDone = () => Store.get<boolean>(DONE_KEY, false);
 export const finishTutorial = () => Store.set(DONE_KEY, true);
-
+export const replayTutorial = () => Store.set(DONE_KEY, false);
 export type Point = { x: number; y: number };
 
 /**

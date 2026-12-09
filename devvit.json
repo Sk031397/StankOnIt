@@ -24,7 +24,8 @@
       "enable": true,
       "scope": "user",
       "asUser": [
-        "SUBMIT_COMMENT"
+        "SUBMIT_COMMENT",
+        "SUBSCRIBE_TO_SUBREDDIT"
       ]
     }
   },
@@ -38,11 +39,11 @@
         "endpoint": "/internal/menu/post-create"
       },
       {
-        "label": "Schedule a Duck Defense day",
-        "description": "Choose the twist, map and message for an upcoming daily",
+        "label": "When is the next Duck Defense daily?",
+        "description": "Shows when today's and tomorrow's daily challenges go up",
         "location": "subreddit",
         "forUserType": "moderator",
-        "endpoint": "/internal/menu/schedule"
+        "endpoint": "/internal/menu/next-daily"
       },
       {
         "label": "Make Duck Defense yours",
@@ -68,7 +69,6 @@
     ]
   },
   "forms": {
-    "scheduleDay": "/internal/forms/schedule",
     "createChallenge": "/internal/forms/challenge",
     "customizeLook": "/internal/forms/customize"
   },

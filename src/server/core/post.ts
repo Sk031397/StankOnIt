@@ -92,8 +92,13 @@ async function yesterdayRecap(date: string): Promise<Yesterday | null> {
  * Redis maps each date to its post so the scheduler, install trigger and moderator menu
  * never create duplicates. The new post records yesterday's recap and today's community goal.
  */
-/** UTC hour the scheduler posts the daily at, unless a moderator picked another for that day. */
-export const DEFAULT_POST_HOUR = 9;
+/** The UTC hour (0..23) a day's daily goes up: picked at random from the date, so it is the same every time it is asked. */
+export function postHour(date: string): number {
+  let h = 2166136261;
+  for (const ch of 'duck-defense:hour:' + date) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return (h >>> 0) % 24;
+}
+const hh = (h: number) => `${h % 12 || 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
 
 export const createDailyPost = async (date = todayKey()) => {
   const existing = await redis.get(keys.dailyPost(date));
@@ -132,7 +137,8 @@ export const createDailyPost = async (date = todayKey()) => {
     redis.hSet(keys.community(post.id), { goal: String(goal) }),
   ]);
   try {
-    await ensureScoreThread(post.id, scoreThreadText(yesterday, sub, goal));
+    const next = postHour(nextDay(date)); // pinned at the top of the comments: when tomorrow's daily goes up
+    await ensureScoreThread(post.id, `📅 **Tomorrow's Daily Challenge goes up at ${hh(next)} UTC.**\n\n` + scoreThreadText(yesterday, sub, goal));
   } catch (error) {
     console.error(`Could not create score thread on ${post.id}:`, error); // retried on first share
   }

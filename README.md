@@ -10,11 +10,11 @@ A daily 3D tower-defense game that lives in a subreddit post. Waves of geese mar
 
 **Critical operational notes**
 
-- **Installing creates today's post** and its score thread. After that the app posts the next daily by itself, by default at 09:00 UTC. A moderator can change the day's twist, world, message and posting hour (see _Moderator menu_).
+- **Installing creates today's post** and its score thread. After that the app posts the next daily by itself, at a random hour each day. The pinned score thread on each daily says when the next one goes up.
 - **Who posts what.** The _app account_ creates the daily, weekly, challenge and example posts, the stickied score thread, and three "vote for tomorrow's twist" comments on each daily post. A player's own account is used **only** when that player taps **Comment my score**, which posts their result as a reply to the score thread. Nothing is posted, commented or subscribed on a player's behalf automatically.
 - **Moderator permission is optional.** If the app is a moderator it can sticky the score thread; without that the thread is simply not stickied.
 - **No outside services.** The app does not fetch from external sites, does not use any AI model, and does not send players off Reddit. The only link it opens is Reddit's own message-compose page, and only when a player taps **Challenge** on the leaderboard, so the player reviews and sends that message themselves.
-- **Free text is limited.** Players choose from lists (world, twist, outfit, duck). The only free text is typed by moderators in the settings and schedule forms.
+- **Free text is limited.** Players choose from lists (world, twist, outfit, duck). The only free text is typed by moderators in the settings form.
 - **Anonymous usage events.** The app sends Devvit Journeys events (for example "round cleared", "duck placed") to Reddit's analytics. They contain no usernames or personal data.
 
 ## For moderators
@@ -24,18 +24,19 @@ Open the subreddit menu (the three dots, or the app menu on mobile). Items marke
 | Menu item | Who | What it does |
 | --- | --- | --- |
 | Open today's Duck Defense daily | mods | Creates today's post, or opens it if it already exists. |
-| Schedule a Duck Defense day | mods | Pick a date (within 60 days), a twist (or Automatic), a world (or Automatic), an optional 90-character message, and the hour the post goes up. The hour list is shown in your own timezone. A day that already has a post can't be changed. |
+| When is the next Duck Defense daily? | mods | Shows when today's and tomorrow's dailies go up, in your own timezone. |
 | Make Duck Defense yours | mods | Set a boss name, the lemonade stand's sign, a theme line for the title screen, and rename up to three twists. Leave anything empty to keep the default. These settings are copied into each new post, so older posts keep their look. |
 | Create Duck Defense example posts | mods | Makes one Weekly, one Daily and one Challenge post, so new visitors have something to open. Pressing it again does not duplicate them. |
 | Create a Duck Defense challenge | everyone | Makes a new post of the same game on a world and twist the member chooses. It has its own leaderboard and its own community boss. Limits: 3 per player and 30 per subreddit each UTC day. |
 
 By default, with no setup at all, the lemonade stand's sign reads "r/yoursub Lemonade", the weekly boss is "The Great r/yoursub Goose", and each other day's boss is named after the previous day's champion.
 
-**Scheduling.** A scheduler task runs at the start of every hour. It creates today's post once its hour has come (09:00 UTC unless a moderator chose another hour for that day), so a missed run is caught up by the next one.
+**Scheduling.** A scheduler task runs at the start of every hour. It creates today's post once that day's hour has come. Each day gets its own random hour (any time, 0:00 to 23:00 UTC), and the pinned score thread on each daily says when tomorrow's goes up. A missed run is caught up by the next one.
 
 ## How it plays
 
-- Pick a duck from the panel, then tap the grass to place it (not on the road). First-time players get a short step-by-step hint, with a Skip link.
+- Pick a duck from the panel, then tap the grass to place it (not on the road). The first game on a device runs a short guided tutorial (with a Skip link); **How to Play** shows four illustrated tips and can play the tutorial again.
+- The title screen keeps to the essentials: the game name, today's daily and date, who it is for, community stats, **Play**, **How to Play**, **Leaderboard** and **More** (Levels, Locker, Hall of Fame).
 - Press **Start** to send a round. The geese step out of a themed gate (a bobbing arrow marks it while you plan) and walk the road to the **lemonade stand**. Each goose that reaches it costs a life (a boss costs 5) and breaks a piece off the stand. At 0 lives the stand collapses and the run is over.
 - **Repair.** Between rounds a Repair button floats beside the stand. It rebuilds the lives the stand lost in the round you just played, for 35 coins each. Damage you leave when you press Start is permanent.
 - **Ducks.** Quack (balanced), Bread (heavy hits), Frost (rapid fire), Laser (long range, big damage).
@@ -43,7 +44,8 @@ By default, with no setup at all, the lemonade stand's sign reads "r/yoursub Lem
 - **Shields.** Tap a duck and press the shield button to give it a shield bubble that takes the pecks before its own health (120 coins). Popping a goose that carries a power-up drops a free shield charge, shown under your coins. A duck pecked to 0 health is gone for good. Tap a placed duck to upgrade it (up to Lv 3, which also heals it), sell it for 60% of what you spent, or **Move** it for free between rounds.
 - **Geese** peck any duck standing within about 56 pixels of the road. A duck at 0 health is destroyed for good, with no refund. There are regular geese, fast **Runners**, tough **Armored** geese (every hit does half a point less), and a boss. Some geese carry a power-up, shown by a glowing ring and an icon: Sprint (faster), Shield (absorbs damage), Regen (heals) and Honk (speeds up nearby geese).
 - **5 rounds, 5 maps.** Every round is played on a different map layout. Between rounds the island changes; a banner names the new map, and any duck the new road covers pulses amber so you can move it. Ducks still on the road when you press Start are refunded in full.
-- **Save and comment any time.** During a game, **Save score** puts your run so far (round reached and geese popped) on the leaderboards, and **Comment** posts it in the score thread from your account. It works in every round and on every map. Saving the same run again never counts its geese twice toward the community boss,
+- **Save and comment any time.** Between rounds, **Save score** puts your run so far (round reached and geese popped) on the leaderboards, and **Comment** posts it in the score thread from your account. The buttons hide while geese are on the road, so nothing distracts from the round. Saving the same run again never counts its geese twice toward the community boss,
+- **Result card.** Each game ends on one card: the result, round and geese, rank, streak and boss progress, one main button (**Retry Round N** after a loss, **Play Again** after a win), **Leaderboard** and **Comment score**, small **Home** and **Start over** links, and a **Join r/yoursub for tomorrow's daily** prompt that subscribes the player only when they tap it.
 - **Retry.** If you lose, the Game Over screen offers **Retry Round N**, which puts your coins, lives, stand and every duck back as they were just before that round, or **Home** to go back to the title screen. You can also start over from round 1, and you can still comment your score.
 - **Worlds.** Pond Park, Frosty Fen (snow), Desert Oasis (cacti and palms) and Moonlit Meadow (lamps and fireflies), each harder than the last and each with a signature rule (Picnic Basket, Black Ice, Hot Sand, Night Watch). The **Levels** menu lets players play any unlocked world with standard rules, and those runs count on the leaderboards like any other. Reaching round 4 on a world unlocks the next one.
 - **Controls.** Drag to orbit the camera, pinch or scroll to zoom, or switch to a top-down view. There is a pause button, a 1x/2x/3x speed button, a round preview, and a minimap showing the road, ducks, geese, the gate (green dot) and the stand (yellow square). The game opens full screen from the post.
@@ -51,7 +53,7 @@ By default, with no setup at all, the lemonade stand's sign reads "r/yoursub Lem
 ## Community features
 
 - **Daily twists.** Each day has one rule twist generated from its date (for example Front Page Rush: faster geese, bigger payouts; Bread Shortage: no Bread ducks). On New Year's Day, Valentine's Day, April Fools, July 4, Halloween and Christmas the twist is a themed holiday one.
-- **Vote on tomorrow's twist.** Each daily post gets three twist comments from the app. The one with the most upvotes (at least one beyond the app's own, and no tie) becomes the next day's twist. A moderator's own choice always wins.
+- **Vote on tomorrow's twist.** Each daily post gets three twist comments from the app. The one with the most upvotes (at least one beyond the app's own, and no tie) becomes the next day's twist. 
 - **Community boss.** Every goose a player pops is damage to the post's boss. Its health is about 15% above the previous day's total, so it stays reachable for small and large subreddits. The weekly boss has double health. Players who help defeat a boss earn rewards.
 - **Leaderboards.** A board per post and an all-time board. Wins rank first (by lives left, then geese popped), then losses by round reached and geese popped. Each player keeps their best run. Tap a player's row, then **Play their world**, to open the world they set that score in; a banner shows their score before you start, and saving or finishing tells you whether you beat it.
 - **Streaks and outfits.** Playing the daily on consecutive days builds a streak that unlocks cosmetic outfits (party hats, crowns, golden ducks, the Comet duck). Boss wins unlock the Comet duck and, on weekly posts, a halo. Outfits are cosmetic only, so the leaderboard stays fair. Choose your outfit and which duck wears it in the **Locker**.

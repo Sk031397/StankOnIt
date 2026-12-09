@@ -24,7 +24,7 @@ import {
   type Rect,
 } from './shared';
 import { World, w2, PROJECTILE_COLORS } from './world';
-import { exitExpandedMode, getWebViewMode } from '@devvit/web/client';
+import { context, exitExpandedMode, getWebViewMode } from '@devvit/web/client';
 import { currentChallenge, standForPost } from './daily';
 import { GATE_T, STAND_T } from '../shared/maps';
 import {
@@ -300,6 +300,7 @@ class GameScene extends Phaser.Scene {
   private shieldCharges = 0; // free shields, earned by popping geese that carry a power-up
   private runId = newRunId(); // the same for every save of this run (and its retries)
   private saving = false;
+  private saveBtns: Phaser.GameObjects.Container[] = [];
   /** Most geese one Blast has hit this run. Read by the browser tests. */
   blastBest = 0;
   private roundDamage = 0; // lives the stand lost in the round that is running
@@ -497,8 +498,11 @@ class GameScene extends Phaser.Scene {
       }
     );
     // save the run so far to the leaderboards, or comment it, at any point in any round
-    woodButton(this, HUD.save.x, HUD.save.y, HUD.save.w, HUD.save.h, PORTRAIT ? 'Save score' : 'Save', () => void this.saveScore());
-    woodButton(this, HUD.share.x, HUD.share.y, HUD.share.w, HUD.share.h, 'Comment', () => void this.commentScore());
+    // shown between rounds only, so nothing distracts while the geese are on the road
+    this.saveBtns = [
+      woodButton(this, HUD.save.x, HUD.save.y, HUD.save.w, HUD.save.h, PORTRAIT ? 'Save score' : 'Save', () => void this.saveScore()),
+      woodButton(this, HUD.share.x, HUD.share.y, HUD.share.w, HUD.share.h, 'Comment', () => void this.commentScore()),
+    ];
     // "Repair" floats beside the lemonade stand between rounds, for as long as last round's damage can still be fixed
     this.repairBtn = woodButton(this, 0, 0, 230, 42, 'Repair', () => this.repairStand())
       .setDepth(25)
@@ -1276,6 +1280,7 @@ class GameScene extends Phaser.Scene {
     this.intro = null;
     this.repairable = 0; // last round's damage can no longer be repaired once the next round starts
     this.roundDamage = 0;
+    this.saveBtns.forEach((b) => b.setVisible(false));
     world.openGate(true); // the wave comes through the gate
     world.setGateMarker(false);
     SFX.honk();
@@ -1603,6 +1608,7 @@ class GameScene extends Phaser.Scene {
         journey.roundCleared(this.round, ROUNDS);
         SFX.roundClear();
         this.repairable = Math.min(this.roundDamage, R.lives - this.lives); // only what this round broke can be fixed
+        this.saveBtns.forEach((b) => b.setVisible(true));
         world.openGate(false);
         world.setGateMarker(true);
         this.nextMap();
@@ -1671,163 +1677,91 @@ class OverScene extends Phaser.Scene {
     this.shareState = 'hidden';
     this.savedLocal = false;
     canRelayout = false;
+    // one result card: the outcome, stats and rank, one main next step, two secondary ones, small links, and a join prompt
     const dy = PORTRAIT ? (H - 960) / 2 : 0;
     const L = PORTRAIT
       ? {
-          title: 180 + dy,
-          stats: 265 + dy,
-          daily: 305 + dy,
-          status: 370 + dy,
-          detail: 404 + dy,
-          bw: 330,
-          bh: 64,
-          share: { x: W / 2, y: 640 + dy },
-          note: 684 + dy,
-          board: { x: W / 2 - 66, y: 750 + dy, w: 210 }, // Leaderboard needs the room; Home is short
-          home: { x: W / 2 + 113, y: 750 + dy, w: 136 },
-          again: { x: W / 2, y: 850 + dy },
+          title: 170 + dy, stats: 250 + dy, daily: 290 + dy, status: 345 + dy, detail: 378 + dy,
+          main: { y: 650 + dy, w: 380, h: 72 },
+          side: { y: 745 + dy, w: 240, h: 58, dx: 128 },
+          note: 790 + dy, links: 832 + dy, join: 880 + dy,
         }
       : {
-          title: 78,
-          stats: 150,
-          daily: 186,
-          status: 236,
-          detail: 262,
-          bw: 250,
-          bh: 56,
-          share: { x: W / 2, y: 418 },
-          note: 458,
-          board: { x: W / 2 - 270, y: 418, w: 250 },
-          home: { x: W / 2 - 270, y: 492, w: 250 },
-          again: { x: W / 2 + 270, y: 418 },
+          title: 66, stats: 132, daily: 166, status: 208, detail: 236,
+          main: { y: 432, w: 300, h: 60 },
+          side: { y: 432, w: 236, h: 52, dx: 300 },
+          note: 470, links: 496, join: 524,
         };
+    const text = (y: number, s: string, size: string, color: string, bold = false) =>
+      this.add.text(W / 2, y, s, { fontFamily: FONT, fontSize: size, fontStyle: bold ? 'bold' : 'normal', color, align: 'center', wordWrap: { width: W - 40 } }).setOrigin(0.5);
     this.add.rectangle(0, 0, W, H, 0x1f4a22).setOrigin(0);
     this.add
       .text(W / 2, L.title, d.won ? 'You Win! 🏆' : 'Game Over', {
-        fontFamily: FONT,
-        fontSize: '64px',
-        fontStyle: 'bold',
-        color: '#ffd34d',
-        stroke: '#2c1a0b',
-        strokeThickness: 8,
+        fontFamily: FONT, fontSize: PORTRAIT ? '64px' : '56px', fontStyle: 'bold', color: '#ffd34d', stroke: '#2c1a0b', strokeThickness: 8,
       })
       .setOrigin(0.5);
-    this.add
-      .text(
-        W / 2,
-        L.stats,
-        `Reached round ${d.round}  •  ${d.kills} geese popped`,
-        {
-          fontFamily: FONT,
-          fontSize: '26px',
-          color: '#fff3d6',
-        }
-      )
-      .setOrigin(0.5);
-    this.add
-      .text(W / 2, L.daily, MODE_LABEL, {
-        fontFamily: FONT,
-        fontSize: '20px',
-        fontStyle: 'bold',
-        color: '#ffd34d',
-      })
-      .setOrigin(0.5);
-    this.status = this.add
-      .text(W / 2, L.status, 'Saving your score…', {
-        fontFamily: FONT,
-        fontSize: '24px',
-        fontStyle: 'bold',
-        color: '#fff',
-        align: 'center',
-        wordWrap: { width: W - 40 },
-      })
-      .setOrigin(0.5);
+    text(L.stats, `Reached round ${d.round} of ${ROUNDS}  ·  ${d.kills} geese`, PORTRAIT ? '26px' : '24px', '#fff3d6');
+    text(L.daily, MODE_LABEL, '20px', '#ffd34d', true);
+    this.status = text(L.status, 'Saving your score…', PORTRAIT ? '24px' : '22px', '#fff', true);
     this.detail = this.add
-      .text(W / 2, L.detail, '', {
-        fontFamily: FONT,
-        fontSize: px(18),
-        color: '#cfe8c8',
-        align: 'center',
-        wordWrap: { width: W - 40 },
-        lineSpacing: 6,
-      })
+      .text(W / 2, L.detail, '', { fontFamily: FONT, fontSize: PORTRAIT ? px(17) : '15px', color: '#cfe8c8', align: 'center', wordWrap: { width: W - 40 }, lineSpacing: 4 })
       .setOrigin(0.5, 0);
 
-    woodButton(this, L.home.x, L.home.y, L.home.w, PORTRAIT ? L.bh : 48, 'Home', () => {
+    // the one main next step
+    const snap = d.won ? undefined : d.snapshot;
+    woodButton(this, W / 2, L.main.y, L.main.w, L.main.h, snap ? `Retry Round ${snap.round + 1}` : 'Play Again', () => {
       SFX.click();
-      goHome();
+      journey.start();
+      this.scene.start('game', snap ? { snapshot: snap } : undefined);
     });
-    woodButton(this, L.board.x, L.board.y, L.board.w, L.bh, 'Leaderboard', () => {
+    // two secondary steps either side (stacked below it on phones): the leaderboard, and commenting the score
+    const sideY = L.side.y, leftX = W / 2 - L.side.dx, rightX = W / 2 + L.side.dx;
+    woodButton(this, leftX, sideY, L.side.w, L.side.h, 'Leaderboard', () => {
       SFX.click();
       journey.action('leaderboard_opened', 'game_over');
       showLeaderboard(this);
     });
-    this.shareBtn = woodButton(
-      this,
-      L.share.x,
-      L.share.y,
-      L.bw,
-      L.bh,
-      'Comment my score',
-      () => this.share()
-    );
+    this.shareBtn = woodButton(this, rightX, sideY, L.side.w, L.side.h, 'Comment score', () => this.share()).setVisible(false);
+    this.retryBtn = woodButton(this, rightX, sideY, L.side.w, L.side.h, 'Retry saving', () => {
+      SFX.click();
+      this.retryBtn.setVisible(false);
+      this.status.setText('Saving your score...');
+      void this.submit(d);
+    }).setVisible(false);
     this.shareNote = this.add
-      .text(
-        W / 2,
-        L.note,
-        'Posts a reply in the score thread from your account',
-        {
-          fontFamily: FONT,
-          fontSize: px(13),
-          color: '#cfe8c8',
-          align: 'center',
-          wordWrap: { width: W - 40 },
-        }
-      )
-      .setOrigin(0.5);
-    this.shareBtn.setVisible(false);
-    this.shareNote.setVisible(false);
-    this.retryBtn = woodButton(
-      this,
-      L.share.x,
-      L.share.y,
-      L.bw,
-      L.bh,
-      'Retry saving',
-      () => {
-        SFX.click();
-        this.retryBtn.setVisible(false);
-        this.status.setText('Saving your score...');
-        void this.submit(d);
-      }
-    ).setVisible(false);
-    const snap = d.won ? undefined : d.snapshot;
+      .text(PORTRAIT ? W / 2 : rightX, L.note, 'Posts a reply from your account', {
+        fontFamily: FONT, fontSize: px(12), color: '#cfe8c8', align: 'center', wordWrap: { width: PORTRAIT ? W - 40 : L.side.w + 20 },
+      })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    // small links: back to the title screen, and (after a loss) starting over
+    const link = (x: number, label: string, cb: () => void) => {
+      const l = this.add.text(x, L.links, label, { fontFamily: FONT, fontSize: px(15), fontStyle: 'bold', color: '#ffd34d' }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      l.on('pointerup', () => { SFX.click(); cb(); });
+      return l;
+    };
     if (snap) {
-      // after a loss the main button plays the failed round over, from how things stood just before it
-      woodButton(this, L.again.x, L.again.y, L.bw, L.bh, `Retry Round ${snap.round + 1}`, () => {
-        SFX.click();
-        journey.start();
-        this.scene.start('game', { snapshot: snap });
-      });
-      const startOver = this.add
-        .text(L.again.x, L.again.y - L.bh / 2 - 16, 'or start over from round 1', {
-          fontFamily: FONT,
-          fontSize: px(15),
-          color: '#cfe8c8',
-        })
+      link(W / 2 - 60, 'Home', goHome);
+      text(L.links, '·', px(15), '#cfe8c8');
+      link(W / 2 + 70, 'Start over', () => { journey.start(); this.scene.start('game'); });
+    } else link(W / 2, 'Home', goHome);
+
+    // re-engagement: join the subreddit for tomorrow's daily (only on the player's tap)
+    let sub = '';
+    try { sub = context.subredditName ?? ''; } catch { /* not inside Devvit */ }
+    if (sub) {
+      const join = this.add
+        .text(W / 2, L.join, `＋ Join r/${sub} for tomorrow's daily`, { fontFamily: FONT, fontSize: px(15), fontStyle: 'bold', color: '#fff3d6', backgroundColor: '#2c1a0b', padding: { x: 12, y: 6 } })
         .setOrigin(0.5)
         .setInteractive({ useHandCursor: true });
-      startOver.setStyle({ fontStyle: 'bold' });
-      startOver.on('pointerup', () => {
+      join.on('pointerup', async () => {
         SFX.click();
-        journey.start();
-        this.scene.start('game');
-      });
-    } else {
-      woodButton(this, L.again.x, L.again.y, L.bw, L.bh, 'Play Again', () => {
-        SFX.click();
-        journey.start();
-        this.scene.start('game');
+        join.disableInteractive().setText('Joining…');
+        const ok = await fetch('/api/subscribe', { method: 'POST' }).then((r) => r.ok).catch(() => false);
+        if (!this.scene.isActive()) return;
+        join.setText(ok ? `✓ You joined r/${sub}. See you tomorrow!` : `Couldn't join r/${sub} right now.`);
+        if (ok) journey.action('subreddit_joined');
       });
     }
     soundButton(this, W - 40, 40);
@@ -1922,7 +1856,7 @@ class OverScene extends Phaser.Scene {
     if (!r.shared) {
       this.shareState = 'ready';
       this.shareBtn.setVisible(true);
-      this.shareNote.setText(`Only if you press it: posts your result and rank as a reply from u/${r.username} in the score thread`);
+      this.shareNote.setText(`Only if you press it: posts as u/${r.username} in the score thread`);
       this.shareNote.setVisible(true);
     }
   }

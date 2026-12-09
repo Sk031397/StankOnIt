@@ -8,7 +8,7 @@ import type {
 } from '@devvit/web/shared';
 import { context, reddit, redis } from '@devvit/web/server';
 import { mapById } from '../../shared/maps';
-import { DEFAULT_POST_HOUR, createDailyPost } from '../core/post';
+import { createDailyPost, postHour } from '../core/post';
 import { keys } from '../core/keys';
 import { forgetComment, forgetPost, sweepAccounts } from '../core/cleanup';
 import { todayKey } from '../../shared/daily';
@@ -39,10 +39,10 @@ triggers.post('/on-app-install', async (c) => {
   }
 });
 
-/** Scheduler task `daily-post` (devvit.json, hourly): post today's challenge once its hour has come (9 UTC by default, or the hour a moderator chose in the schedule form). A missed run is caught up by the next one. */
+/** Scheduler task `daily-post` (devvit.json, hourly): post today's challenge once its hour has come (a random hour for each day, see postHour). A missed run is caught up by the next one. */
 triggers.post('/daily-post', async (c) => {
   try {
-    const date = todayKey(), hour = Number((await redis.get(keys.hour(date))) ?? DEFAULT_POST_HOUR);
+    const date = todayKey(), hour = postHour(date);
     if (new Date().getUTCHours() < hour) return c.json({ status: 'success', waiting: `posting at ${hour}:00 UTC` }, 200);
     const post = await createDailyPost(date);
     console.log(

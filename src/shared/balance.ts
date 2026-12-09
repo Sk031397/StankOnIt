@@ -51,13 +51,14 @@ export const POWER_TUNE = {
 export const TUNE = {
   rounds: 5, // rounds per world; each round is played on its own map layout
   lives: 20,
-  startCoins: 900,
+  startCoins: 1000, // a bit more to start with, since the easier first rounds pay out less
   spawnMs: 650, // gap between geese
-  // gentle start, steep finish: value = base + perRound * r + quad * r^2
+  // gentle start, steep finish: value = base + perRound * r + quad * r^2 (early rounds eased so new players get a few rounds in;
+  // the last round is as hard as before)
   // Tuned with tools/balance-sim.mjs: an optimising bot wins every map (20/18/17/8 lives left across the
   // unlock order); a random-placement bot reaches round 6 on Pond Park ~60% of the time but rarely wins.
-  count: { base: 5, perRound: 2.2, quad: 0.09 },
-  hp: { base: 1.5, perRound: 0.8, quad: 0.13 },
+  count: { base: 5, perRound: 1.6, quad: 0.15 },
+  hp: { base: 1.4, perRound: 0.5, quad: 0.16 },
   speed: { base: 60, perRound: 5 }, // map pixels per second
   popCoins: 20, // doubled for the 5-round game: half as many rounds to earn in
   bonus: { base: 45, perRound: 10 },

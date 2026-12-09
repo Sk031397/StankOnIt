@@ -5,12 +5,10 @@ import {
   PORTRAIT,
   TOUCH,
   FONT,
-  HOWTO,
   px,
   relayoutOnRotate,
   woodButton,
   soundButton,
-  modal,
   SFX,
   lastGesture,
   setPendingLevel,
@@ -20,26 +18,29 @@ import {
   hostEl,
   HOST_ID,
 } from './shared';
-import { requestExpandedMode } from '@devvit/web/client';
+import { context, requestExpandedMode } from '@devvit/web/client';
 import { World } from './world';
 import { Ambient } from './ambient';
 import { dailyForPost, identityForPost, standForPost } from './daily';
-import { challengeTag } from '../shared/daily';
+import { challengeTag, shortDate } from '../shared/daily';
 import { showLeaderboard } from './leaderboard';
 import { showLevels } from './levels';
 import { journey } from './telemetry';
 import { mapById, type MapDef } from '../shared/maps';
 import { fetchStatus, cachedLook } from './status';
 import { showLocker } from './locker';
+import { showHowTo, showMore } from './howto';
+import { replayTutorial } from './tutorial';
 import { showHall } from './hall';
 import { championLine, fmtNum } from '../shared/community';
 import type { AcceptedRival, StatusResponse } from '../shared/api';
 
 // The splash shows this post's daily map; 3D island lives in its own canvas under Phaser's transparent canvas
-/** Height of the bar pinned to the top of the title screen (Locker, Hall, sound). */
+/** Height of the strip at the top of the title screen that holds the sound button. */
 const TOP_BAR = 60;
 
 const DAILY = dailyForPost();
+const SUB = (() => { try { return context.subredditName ?? ''; } catch { return ''; } })();
 const world = new World(hostEl(), DAILY.map, standForPost());
 world.cinematic({ spin: 0.07, r: 19, ph: 1.12, ly: 0.5, snap: true });
 world.setLoadout(cachedLook()); // parade ducks wear the streak reward too
@@ -50,7 +51,7 @@ relayoutOnRotate(() => true);
 class SplashScene extends Phaser.Scene {
   private ui!: Phaser.GameObjects.Container;
   private hint!: Phaser.GameObjects.Text;
-  /** The bar pinned to the top (Locker, Hall, sound). Read by the browser tests. */
+  /** The top strip (sound button). */
   bar!: Phaser.GameObjects.Container;
   private rival: AcceptedRival | null = null; // a score accepted in the score thread
   private going = false;
@@ -134,7 +135,7 @@ class SplashScene extends Phaser.Scene {
       .text(
         W / 2,
         L.banner - L.bannerH / 2 + 22,
-        `${challengeTag(ch).toUpperCase()} · ${ch.map.name.toUpperCase()} · ${ch.twist.name.toUpperCase()}`,
+        `${challengeTag(ch).toUpperCase()} · ${shortDate(ch.date).toUpperCase()}`,
         {
           fontFamily: FONT,
           fontSize: '22px',
@@ -152,7 +153,7 @@ class SplashScene extends Phaser.Scene {
         L.banner + (PORTRAIT ? 20 : 14),
         ch.note
           ? `${ch.twist.desc} ${ch.by ? 'u/' + ch.by : 'Mods'} says: ${ch.note}`
-          : `${ch.voted ? 'Voted in by the community! ' : ''}${ch.twist.desc} ${ch.by ? `By u/${ch.by}. ` : ''}World rule: ${ch.worldRule.name}.`,
+          : `${ch.map.name} · ${ch.twist.name}${ch.voted ? ' (voted in)' : ''}: ${ch.twist.desc} ${ch.by ? `Made by u/${ch.by}.` : (SUB ? `A daily game for r/${SUB}.` : 'A new challenge every day.')}`,
         {
           fontFamily: FONT,
           fontSize: px(16),
@@ -178,64 +179,43 @@ class SplashScene extends Phaser.Scene {
     });
     const gapX = PORTRAIT ? 176 : 245,
       bw = PORTRAIT ? 166 : 230;
-    const how = woodButton(
-      this,
-      W / 2 - gapX,
-      L.row,
-      bw,
-      52,
-      'How to Play',
-      () => {
-        SFX.click();
-        journey.action('howto_opened');
-        modal(this, 'How to Play', HOWTO, false);
-      }
-    );
-    const levels = woodButton(this, W / 2, L.row, bw, 52, 'Levels', () => {
-      SFX.click();
+    const openLevels = () => {
       journey.action('levels_opened');
       showLevels(this, DAILY.map, (m) => {
         journey.action('level_selected', m.id);
         this.play(m);
       });
-    });
-    const board = woodButton(
-      this,
-      W / 2 + gapX,
-      L.row,
-      bw,
-      52,
-      'Leaderboard',
-      () => {
-        SFX.click();
-        journey.action('leaderboard_opened', 'splash');
-        showLeaderboard(this);
-      }
-    );
-    // top bar: Locker and Hall on the left, sound on the right, pinned to the top of the screen
-    const bar = this.add.container(0, 0).setDepth(40); // under the menus' dimmed backdrop (depth 50), over everything else
-
-    const snd = soundButton(this, W - 34, TOP_BAR / 2);
-    const locker = woodButton(this, 72, TOP_BAR / 2, 120, 42, 'Locker', () => {
-      SFX.click();
+    };
+    const openLocker = () => {
       journey.action('locker_opened');
       void STATUS.then((st) => {
-        if (this.scene.isActive())
-          showLocker(
-            this,
-            world,
-            st?.loadout ?? null,
-            cachedLook(),
-            st === null
-          );
+        if (this.scene.isActive()) showLocker(this, world, st?.loadout ?? null, cachedLook(), st === null);
       });
-    });
-    const hall = woodButton(this, 204, TOP_BAR / 2, 120, 42, 'Hall', () => {
-      SFX.click();
+    };
+    const openHall = () => {
       journey.action('hall_opened');
       showHall(this);
+    };
+    const how = woodButton(this, W / 2 - gapX, L.row, bw, 52, 'How to Play', () => {
+      SFX.click();
+      journey.action('howto_opened');
+      showHowTo(this, () => {
+        replayTutorial();
+        this.play();
+      });
     });
-    bar.add([locker, hall, snd]); // no backdrop: the buttons sit straight on the scene
+    const board = woodButton(this, W / 2, L.row, bw, 52, 'Leaderboard', () => {
+      SFX.click();
+      journey.action('leaderboard_opened', 'splash');
+      showLeaderboard(this);
+    });
+    const levels = woodButton(this, W / 2 + gapX, L.row, bw, 52, 'More', () => {
+      SFX.click();
+      showMore(this, [['Levels', openLevels], ['Locker', openLocker], ['Hall of Fame', openHall]]);
+    });
+    // only the sound button stays pinned at the top; Levels, Locker and Hall live under More
+    const bar = this.add.container(0, 0).setDepth(40);
+    bar.add(soundButton(this, W - 34, TOP_BAR / 2));
     this.bar = bar;
 
     this.ui = this.add.container(0, 0, [

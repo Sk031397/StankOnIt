@@ -541,3 +541,15 @@ api.post('/rival/clear', async (c) => {
   if (username) await redis.del(keys.accepted(username));
   return c.json({ type: 'ok' });
 });
+/** Join this subreddit, from the player's own tap on the result card ("Join r/... for tomorrow's daily"). */
+api.post('/subscribe', async (c) => {
+  const username = await reddit.getCurrentUsername();
+  if (!username) return c.json(err('Log in to Reddit to join'), 401);
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+    return c.json({ type: 'subscribed' });
+  } catch (error) {
+    console.error('Subscribe error:', error);
+    return c.json(err('Could not join right now'), 500);
+  }
+});
