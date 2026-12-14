@@ -29,7 +29,7 @@
     "@devvit/web": "0.15.7",
     "@hono/node-server": "2.1.11",
     "express": "^5.3.0",
-    "hono": "5.0.0",
+    "hono": "5.0.3",
     "phaser": "4.2.1",
     "three": "^0.187.0"
   },
