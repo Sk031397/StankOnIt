@@ -30,7 +30,7 @@
     "@hono/node-server": "2.1.11",
     "express": "^5.3.0",
     "hono": "5.0.0",
-    "phaser": "4.2.1",
+    "phaser": "4.3.0",
     "three": "^0.187.0"
   },
   "devDependencies": {
