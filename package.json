@@ -27,7 +27,7 @@
     "@devvit/cli": "0.15.7",
     "@devvit/start": "0.15.7",
     "@devvit/web": "0.15.7",
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.1.13",
     "express": "^5.3.0",
     "hono": "5.0.0",
     "phaser": "4.2.1",
