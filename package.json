@@ -31,13 +31,13 @@
     "express": "^5.3.0",
     "hono": "5.0.0",
     "phaser": "4.2.1",
-    "three": "^0.187.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "devvit": "^0.15.7",
     "eslint": "10.16.0",
